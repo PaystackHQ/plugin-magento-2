@@ -129,7 +129,7 @@ class PaymentManagement implements \Pstk\Paystack\Api\PaymentManagementInterface
                 $registration = $this->paymentSettlement->register(
                     $transaction_details,
                     $order,
-                    $this->paystackClient->isTestMode()
+                    $this->paystackClient->isOrderInTestMode($order)
                 );
                 $failureReason = $registration['reason'];
                 // The settled instance register() actually mutated and

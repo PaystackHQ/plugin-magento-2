@@ -12,6 +12,7 @@ use Pstk\Paystack\Model\Payment\Paystack;
 use Pstk\Paystack\Model\PaymentSettlement;
 use Pstk\Paystack\Model\WebhookOrderResolver;
 use Pstk\Paystack\Model\Ui\ConfigProvider;
+use Pstk\Paystack\Test\Unit\Fixture\ClientWithStoreModes;
 use Pstk\Paystack\Test\Unit\Fixture\WebhookSigning;
 use Magento\Framework\Api\SearchCriteriaBuilder;
 use Magento\Framework\Api\SearchCriteriaInterface;
@@ -34,6 +35,8 @@ use Psr\Log\LoggerInterface;
 
 class WebhookTest extends TestCase
 {
+    use ClientWithStoreModes;
+
     private const VERIFIED = ['valid' => true, 'scheme' => 'secret_key', 'reason' => null];
 
     private const REFUSED = ['valid' => false, 'scheme' => null, 'reason' => 'refused for this test'];
@@ -1824,7 +1827,7 @@ class WebhookTest extends TestCase
             'data' => ['status' => 'success', 'reference' => 'ORDER_049'],
         ]));
         $this->givenVerifiedSignature();
-        $this->paystackClient->method('isTestMode')->willReturn('test' === $domain);
+        $this->paystackClient->method('isOrderInTestMode')->willReturn('test' === $domain);
         $this->paystackClient->method('verifyTransaction')->willReturn((object) [
             'data' => (object) $this->settledVerifyData('ORDER_049', ['domain' => $domain]),
         ]);
@@ -1857,6 +1860,37 @@ class WebhookTest extends TestCase
             'live charge retries until recorded' => ['live', 503, 'unverified'],
             'test-domain charge is acknowledged' => ['test', 200, 'rejected'],
         ];
+    }
+
+    /**
+     * @dataProvider orderStoreModeProvider
+     */
+    public function testAChargeIsCheckedAgainstTheModeOfTheOrdersStore(
+        ?string $storeId,
+        bool $isCurrentInTestMode,
+        string $domain,
+        bool $isSettled
+    ): void {
+        $this->request->method('getContent')->willReturn(json_encode([
+            'event' => 'charge.success',
+            'data' => ['status' => 'success', 'reference' => 'ORDER_100'],
+        ]));
+        $this->request->method('getHeader')->willReturn('valid_sig');
+        $client = $this->clientWithStoreModes($isCurrentInTestMode);
+        $client->method('verifyWebhookSignature')->willReturn(self::VERIFIED);
+        $client->method('verifyTransaction')->willReturn((object) [
+            'data' => (object) $this->settledVerifyData('ORDER_100', ['domain' => $domain]),
+        ]);
+        $this->configProvider->method('getPublicKey')->willReturn('');
+        $order = $this->createSettledOrder('ORDER_100');
+        $order->method('getStoreId')->willReturn($storeId);
+        $this->orderInterface->method('loadByIncrementId')->willReturn($order);
+
+        $this->eventManager->expects($isSettled ? $this->once() : $this->never())->method('dispatch');
+        $this->rawResult->expects($this->once())->method('setHttpResponseCode')->with($isSettled ? 200 : 503);
+
+        $this->controllerArgs[12] = $client;
+        (new Webhook(...$this->controllerArgs))->execute();
     }
 
     public function testDuplicateWebhookDeliveryWritesHistoryCommentOnlyOnce(): void

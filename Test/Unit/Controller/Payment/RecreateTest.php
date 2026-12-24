@@ -3,6 +3,7 @@
 namespace Pstk\Paystack\Test\Unit\Controller\Payment;
 
 use PHPUnit\Framework\TestCase;
+use Pstk\Paystack\Test\Unit\Fixture\ClientWithStoreModes;
 use Pstk\Paystack\Test\Unit\Fixture\StubsFailurePageSession;
 use PHPUnit\Framework\MockObject\MockObject;
 use Pstk\Paystack\Controller\Payment\Recreate;
@@ -27,6 +28,7 @@ use Psr\Log\LoggerInterface;
 
 class RecreateTest extends TestCase
 {
+    use ClientWithStoreModes;
     use StubsFailurePageSession;
 
     /** @var MockObject|CheckoutSession */
@@ -74,7 +76,7 @@ class RecreateTest extends TestCase
     /** @var float[] Seconds each look-up takes, in order; none once used up */
     private $lookUpTakes = [];
 
-    private function createController(): Recreate
+    private function createController(?PaystackApiClient $client = null): Recreate
     {
         $this->checkoutSession = $this->createMock(CheckoutSession::class);
         $this->messageManager = $this->createMock(MessageManager::class);
@@ -104,7 +106,7 @@ class RecreateTest extends TestCase
             }
         });
         $this->orderRepository = $this->createMock(OrderRepositoryInterface::class);
-        $this->paystackClient = $this->createMock(PaystackApiClient::class);
+        $this->paystackClient = $client ?? $this->createMock(PaystackApiClient::class);
         $this->paymentSettlement = $this->createMock(PaymentSettlement::class);
         $this->eventManager = $this->createMock(EventManager::class);
         $this->logger = $this->createMock(LoggerInterface::class);
@@ -635,7 +637,7 @@ class RecreateTest extends TestCase
         $order = $this->primeOrder();
         $this->givenTransactions([1 => ['status' => 'success']]);
         $settled = $this->createMock(Order::class);
-        $this->paystackClient->method('isTestMode')->willReturn(true);
+        $this->paystackClient->method('isOrderInTestMode')->willReturn(true);
         $this->paymentSettlement->expects($this->once())
             ->method('register')
             ->with($this->anything(), $this->identicalTo($order), true)
@@ -655,10 +657,35 @@ class RecreateTest extends TestCase
         $controller = $this->createController();
         $order = $this->primeOrder();
         $this->givenTransactions([1 => ['status' => 'success']]);
-        $this->paystackClient->method('isTestMode')->willReturn(false);
+        $this->paystackClient->method('isOrderInTestMode')->willReturn(false);
         $this->paymentSettlement->expects($this->once())
             ->method('register')
             ->with($this->anything(), $this->identicalTo($order), false)
+            ->willReturn(['reason' => null, 'order' => $order, 'historyRecorded' => false]);
+
+        $controller->execute();
+    }
+
+    /**
+     * @return array<string, array{0: bool}>
+     */
+    public static function currentStoreModeProvider(): array
+    {
+        return ['current store in test mode' => [true], 'current store in live mode' => [false]];
+    }
+
+    /**
+     * @dataProvider currentStoreModeProvider
+     */
+    public function testSettlementUsesTheModeOfTheOrdersStore(bool $isCurrentInTestMode): void
+    {
+        $client = $this->clientWithStoreModes($isCurrentInTestMode);
+        $controller = $this->createController($client);
+        $order = $this->primeOrder($this->paystackOrder(Order::STATE_NEW, null, 3));
+        $client->method('lookUpTransaction')->willReturn((object) ['data' => (object) ['status' => 'success']]);
+        $this->paymentSettlement->expects($this->once())
+            ->method('register')
+            ->with($this->anything(), $this->identicalTo($order), !$isCurrentInTestMode)
             ->willReturn(['reason' => null, 'order' => $order, 'historyRecorded' => false]);
 
         $controller->execute();

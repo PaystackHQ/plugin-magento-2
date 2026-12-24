@@ -3,6 +3,7 @@
 namespace Pstk\Paystack\Test\Unit\Controller\Payment;
 
 use PHPUnit\Framework\TestCase;
+use Pstk\Paystack\Test\Unit\Fixture\ClientWithStoreModes;
 use Pstk\Paystack\Test\Unit\Fixture\StubsFailurePageSession;
 use PHPUnit\Framework\MockObject\MockObject;
 use Pstk\Paystack\Controller\Payment\Callback;
@@ -33,6 +34,7 @@ use Psr\Log\LoggerInterface;
 
 class CallbackTest extends TestCase
 {
+    use ClientWithStoreModes;
     use StubsFailurePageSession;
 
     /** @var Callback */
@@ -62,9 +64,9 @@ class CallbackTest extends TestCase
     /** @var MockObject|TransactionRepositoryInterface */
     private $transactionRepository;
 
-    private function createController(): Callback
+    private function createController(?PaystackApiClient $client = null): Callback
     {
-        $this->paystackClient = $this->createMock(PaystackApiClient::class);
+        $this->paystackClient = $client ?? $this->createMock(PaystackApiClient::class);
         $this->eventManager = $this->createMock(EventManager::class);
         $this->request = $this->createMock(HttpRequest::class);
         $this->orderInterface = $this->createMock(\Magento\Sales\Model\Order::class);
@@ -174,6 +176,30 @@ class CallbackTest extends TestCase
             'amount' => 500000,
             'currency' => 'NGN',
         ], $overrides);
+    }
+
+    /**
+     * @dataProvider orderStoreModeProvider
+     */
+    public function testAChargeIsCheckedAgainstTheModeOfTheOrdersStore(
+        ?string $storeId,
+        bool $isCurrentInTestMode,
+        string $domain,
+        bool $isSettled
+    ): void {
+        $client = $this->clientWithStoreModes($isCurrentInTestMode);
+        $controller = $this->createController($client);
+        $this->request->method('get')->with('reference')->willReturn('000000001_suffix');
+        $client->method('verifyTransaction')->willReturn((object) [
+            'data' => (object) $this->settledVerifyData('000000001_suffix', ['domain' => $domain]),
+        ]);
+        $order = $this->createSettledOrder('000000001');
+        $order->method('getStoreId')->willReturn($storeId);
+        $this->orderInterface->method('loadByIncrementId')->willReturn($order);
+
+        $this->eventManager->expects($isSettled ? $this->once() : $this->never())->method('dispatch');
+
+        $controller->execute();
     }
 
     public function testSuccessfulCallbackDispatchesEvent(): void

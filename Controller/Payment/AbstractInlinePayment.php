@@ -182,7 +182,7 @@ abstract class AbstractInlinePayment extends AbstractPaystackStandard
             $registration = $this->paymentSettlement->register(
                 $verifyResponse,
                 $order,
-                $this->paystackClient->isTestMode()
+                $this->paystackClient->isOrderInTestMode($order)
             );
             $reason = $registration['reason'];
         } catch (\Throwable $e) {

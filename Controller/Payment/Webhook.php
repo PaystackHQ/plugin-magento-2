@@ -212,7 +212,7 @@ class Webhook extends AbstractPaystackStandard
         $registration = $this->paymentSettlement->register(
             $transactionDetails,
             $order,
-            $this->paystackClient->isTestMode()
+            $this->paystackClient->isOrderInTestMode($order)
         );
         $reason = $registration['reason'];
         // The settled instance register() actually mutated and saved — not

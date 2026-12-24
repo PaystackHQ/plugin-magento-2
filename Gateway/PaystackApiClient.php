@@ -3,6 +3,7 @@
 namespace Pstk\Paystack\Gateway;
 
 use Magento\Payment\Helper\Data as PaymentHelper;
+use Magento\Sales\Api\Data\OrderInterface;
 use Pstk\Paystack\Gateway\Exception\ApiException;
 use Pstk\Paystack\Model\Payment\Paystack as PaystackModel;
 
@@ -58,20 +59,41 @@ class PaystackApiClient
     }
 
     /**
-     * Whether the store is configured for Paystack test mode. The single
-     * source of truth for `payment/pstk_paystack/test_mode` — `getModeConfig()`
-     * calls this internally rather than reading the config a second time, so
-     * the two can never independently drift (the same drift class
+     * The mode in use for the current store, which decides the keys: `getModeConfig()`
+     * calls this rather than reading the config a second time, so the two can never
+     * independently drift (the same drift class
      * `Gateway/Validator/TransactionValidator::expectedSubunits()` exists to
-     * prevent).
+     * prevent). Settlement uses isOrderInTestMode().
      *
      * @return bool
      */
     public function isTestMode(): bool
     {
+        return $this->readTestMode(null);
+    }
+
+    /**
+     * The mode an order's charge must be in: its own store's setting, not the current store's.
+     *
+     * @param OrderInterface $order
+     * @return bool
+     */
+    public function isOrderInTestMode(OrderInterface $order): bool
+    {
+        $storeId = $order->getStoreId();
+
+        // A deleted store view leaves no setting to read, and a null id would read the current store's.
+        return $storeId !== null && $this->readTestMode($storeId);
+    }
+
+    /**
+     * @param int|string|null $storeId Null reads the current store
+     */
+    private function readTestMode($storeId): bool
+    {
         return (bool) $this->paymentHelper
             ->getMethodInstance(PaystackModel::CODE)
-            ->getConfigData('test_mode');
+            ->getConfigData('test_mode', $storeId);
     }
 
     /**

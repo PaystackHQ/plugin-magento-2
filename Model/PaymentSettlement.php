@@ -88,7 +88,7 @@ class PaymentSettlement
      *     internally rather than trusted, since the caller only validated
      *     `settlementFailureReason()` against *its* instance, not against
      *     whatever else may have written to this order since.
-     * @param bool           $testMode Must come from `PaystackApiClient::isTestMode()`.
+     * @param bool           $testMode Must come from `PaystackApiClient::isOrderInTestMode()`.
      * @return array{reason: ?string, order: OrderInterface, historyRecorded: bool}
      *     `reason` is null once bound/registered (or already idempotently
      *     bound); otherwise the first failing REASON_* constant.

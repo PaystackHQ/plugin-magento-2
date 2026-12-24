@@ -108,7 +108,7 @@ class Callback extends AbstractPaystackStandard {
                 $registration = $this->paymentSettlement->register(
                     $transactionDetails,
                     $order,
-                    $this->paystackClient->isTestMode()
+                    $this->paystackClient->isOrderInTestMode($order)
                 );
                 $failureReason = $registration['reason'];
                 // The settled instance register() actually mutated and

@@ -3,6 +3,7 @@
 namespace Pstk\Paystack\Test\Unit\Gateway;
 
 use PHPUnit\Framework\TestCase;
+use Magento\Sales\Model\Order;
 use PHPUnit\Framework\MockObject\MockObject;
 use Pstk\Paystack\Gateway\PaystackApiClient;
 use Pstk\Paystack\Gateway\WebhookSignatureVerifier;
@@ -111,6 +112,61 @@ class PaystackApiClientTest extends TestCase
             });
 
         $this->assertFalse($this->client->isTestMode());
+    }
+
+    /**
+     * @return array<string, array{0: int|string}>
+     */
+    public static function storeIdProvider(): array
+    {
+        return ['id as the order row holds it' => ['3'], 'integer id' => [3]];
+    }
+
+    /**
+     * @param int|string $storeId
+     * @dataProvider storeIdProvider
+     */
+    public function testAnOrdersModeIsReadFromItsOwnStore($storeId): void
+    {
+        $this->paymentMethod->expects($this->once())
+            ->method('getConfigData')
+            ->with('test_mode', $this->identicalTo($storeId))
+            ->willReturn('1');
+        $order = $this->createMock(Order::class);
+        $order->method('getStoreId')->willReturn($storeId);
+
+        $this->assertTrue($this->client->isOrderInTestMode($order));
+    }
+
+    public function testTheOrderOfADeletedStoreViewIsLive(): void
+    {
+        $this->paymentMethod->method('getConfigData')->willReturn('1');
+        $order = $this->createMock(Order::class);
+        $order->method('getStoreId')->willReturn(null);
+
+        $this->assertFalse($this->client->isOrderInTestMode($order));
+    }
+
+    public function testTheKeyInUseFollowsTheCurrentStore(): void
+    {
+        $asked = [];
+        $this->paymentMethod->method('getConfigData')->willReturnCallback(
+            function ($field, $storeId = null) use (&$asked) {
+                if ($field === 'test_mode') {
+                    $asked[] = $storeId;
+                }
+
+                return null;
+            }
+        );
+        $order = $this->createMock(Order::class);
+        $order->method('getStoreId')->willReturn('3');
+
+        $this->client->isOrderInTestMode($order);
+        $this->client->verifyWebhookSignature('body', '', '');
+
+        // The order's read, then the signing secret's and the key's.
+        $this->assertSame(['3', null, null], $asked);
     }
 
     /**

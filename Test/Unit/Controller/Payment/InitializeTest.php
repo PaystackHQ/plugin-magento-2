@@ -22,6 +22,7 @@ use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Pstk\Paystack\Test\Unit\Fixture\ClientWithStoreModes;
 use Psr\Log\LoggerInterface;
 use Pstk\Paystack\Controller\Payment\Initialize;
 use Pstk\Paystack\Gateway\Exception\ApiException;
@@ -34,6 +35,8 @@ use Pstk\Paystack\Model\WebhookOrderResolver;
 
 class InitializeTest extends TestCase
 {
+    use ClientWithStoreModes;
+
     private const ACCESS_CODE = 'ac_do_not_log_me';
 
     private const PROTECT_CODE = 'protect_do_not_log_me';
@@ -193,6 +196,9 @@ class InitializeTest extends TestCase
         $this->created = $this->verified();
     }
 
+    /** @var PaystackApiClient|null Used instead of the stubbed client when set */
+    private $realClient;
+
     private function createController(): Initialize
     {
         $session = $this->createMock(CheckoutSession::class);
@@ -204,7 +210,7 @@ class InitializeTest extends TestCase
 
         $client = $this->createMock(PaystackApiClient::class);
         $client->expects($this->never())->method('verifyTransaction');
-        $client->method('isTestMode')->willReturnCallback(function () {
+        $client->method('isOrderInTestMode')->willReturnCallback(function () {
             return $this->testMode;
         });
         $client->method('initializeTransaction')->willReturnCallback(function (array $params) {
@@ -328,7 +334,7 @@ class InitializeTest extends TestCase
             $events,
             $request,
             $logger,
-            $client,
+            $this->realClient ?? $client,
             new TransactionValidator($this->createMock(LoggerInterface::class)),
             $settlement,
             $this->createMock(WebhookOrderResolver::class),
@@ -789,6 +795,30 @@ class InitializeTest extends TestCase
         $this->answer();
 
         $this->assertFalse($this->registered[0][2]);
+    }
+
+    /**
+     * @return array<string, array{0: bool}>
+     */
+    public static function currentStoreModeProvider(): array
+    {
+        return ['current store in test mode' => [true], 'current store in live mode' => [false]];
+    }
+
+    /**
+     * @dataProvider currentStoreModeProvider
+     */
+    public function testSettlementUsesTheModeOfTheOrdersStore(bool $isCurrentInTestMode): void
+    {
+        $this->startedBefore();
+        $this->order['getStoreId'] = '3';
+        $this->websites[3] = $this->websites[1];
+        $this->realClient = $this->clientWithStoreModes($isCurrentInTestMode);
+        $this->realClient->method('lookUpTransaction')->willReturn($this->verified(['status' => 'success']));
+
+        $this->answer();
+
+        $this->assertSame(!$isCurrentInTestMode, $this->registered[0][2]);
     }
 
     public function testTheOrderRegisterReturnsIsTheOneDispatched(): void

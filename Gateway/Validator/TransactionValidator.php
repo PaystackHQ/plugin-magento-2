@@ -370,8 +370,8 @@ class TransactionValidator
      *     callers should use `Model\PaymentSettlement::register()` instead.
      * @param object         $verifyResponse Full envelope PaystackApiClient::verifyTransaction() returns
      * @param OrderInterface $order
-     * @param bool           $testMode Whether the store is configured for Paystack test
-     *     mode. Must come from `PaystackApiClient::isTestMode()`, not from an
+     * @param bool           $testMode Whether the order's store is configured for Paystack
+     *     test mode. Must come from `PaystackApiClient::isOrderInTestMode()`, not from an
      *     independent config read — that would let the two silently disagree.
      * @return string|null Null when settled for this order; otherwise the first failing REASON_* constant
      */

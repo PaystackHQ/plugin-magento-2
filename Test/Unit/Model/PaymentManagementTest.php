@@ -3,6 +3,7 @@
 namespace Pstk\Paystack\Test\Unit\Model;
 
 use PHPUnit\Framework\TestCase;
+use Pstk\Paystack\Test\Unit\Fixture\ClientWithStoreModes;
 use PHPUnit\Framework\MockObject\MockObject;
 use Pstk\Paystack\Model\PaymentManagement;
 use Pstk\Paystack\Gateway\PaystackApiClient;
@@ -24,6 +25,8 @@ use Psr\Log\LoggerInterface;
 
 class PaymentManagementTest extends TestCase
 {
+    use ClientWithStoreModes;
+
     /** @var PaymentManagement */
     private $paymentManagement;
 
@@ -48,6 +51,9 @@ class PaymentManagementTest extends TestCase
     /** @var MockObject|TransactionRepositoryInterface */
     private $transactionRepository;
 
+    /** @var PaymentSettlement */
+    private $paymentSettlement;
+
     protected function setUp(): void
     {
         $this->paystackClient = $this->createMock(PaystackApiClient::class);
@@ -69,7 +75,7 @@ class PaymentManagementTest extends TestCase
         $searchCriteriaBuilder->method('addFilter')->willReturnSelf();
         $searchCriteriaBuilder->method('create')->willReturn($this->createMock(SearchCriteriaInterface::class));
 
-        $paymentSettlement = new PaymentSettlement(
+        $this->paymentSettlement = $paymentSettlement = new PaymentSettlement(
             new TransactionValidator($this->createMock(LoggerInterface::class)),
             $this->orderRepository,
             $this->transactionRepository,
@@ -234,6 +240,38 @@ class PaymentManagementTest extends TestCase
             'Must dispatch the order PaymentSettlement::register() actually settled and saved, not the stale pre-registration lookup.'
         );
         $this->assertNotSame($staleOrder, $dispatchedOrder);
+    }
+
+    /**
+     * @dataProvider orderStoreModeProvider
+     */
+    public function testAChargeIsCheckedAgainstTheModeOfTheOrdersStore(
+        ?string $storeId,
+        bool $isCurrentInTestMode,
+        string $domain,
+        bool $isSettled
+    ): void {
+        $client = $this->clientWithStoreModes($isCurrentInTestMode);
+        $txData = $this->buildTxData('success', '42');
+        $txData->domain = $domain;
+        $client->method('verifyTransaction')->willReturn((object) ['data' => $txData]);
+        $this->stubMatchingOrder('42')->method('getStoreId')->willReturn($storeId);
+        $paymentManagement = new PaymentManagement(
+            $client,
+            $this->eventManager,
+            $this->orderInterface,
+            $this->checkoutSession,
+            $this->logger,
+            new TransactionValidator($this->createMock(LoggerInterface::class)),
+            $this->paymentSettlement
+        );
+
+        $this->eventManager->expects($isSettled ? $this->once() : $this->never())->method('dispatch');
+
+        $result = json_decode($paymentManagement->verifyPayment('PSK_abc123_-~-_42'), true);
+
+        $this->assertSame($isSettled, $result['status']);
+        $this->assertSame($isSettled ? null : 'mode_mismatch', $result['reason'] ?? null);
     }
 
     public function testVerifyPaymentQuoteIdMismatch(): void
