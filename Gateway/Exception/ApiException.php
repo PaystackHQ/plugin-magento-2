@@ -27,4 +27,13 @@ class ApiException extends \Exception
     {
         return $this->paystackCode;
     }
+
+    /**
+     * Whether Paystack refused the store's key, or what it may do, rather than this request.
+     * Something between the store and Paystack that blocks a request can answer the same way.
+     */
+    public function isKeyRefused(): bool
+    {
+        return in_array($this->getCode(), [401, 403], true);
+    }
 }

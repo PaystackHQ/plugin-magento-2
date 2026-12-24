@@ -1205,6 +1205,73 @@ class WebhookTest extends TestCase
     }
 
     /**
+     * @return array<string, array{0: int, 1: string}>
+     */
+    public static function refusedKeyProvider(): array
+    {
+        return [
+            'unauthorised, old charge' => [401, '2020-01-01T00:00:00.000Z'],
+            'forbidden, old charge' => [403, '2020-01-01T00:00:00.000Z'],
+            'unauthorised, recent charge' => [401, gmdate('Y-m-d\TH:i:s\Z')],
+        ];
+    }
+
+    /**
+     * @dataProvider refusedKeyProvider
+     */
+    public function testARefusedKeyIsRetriedWhateverTheChargesAge(int $status, string $paidAt): void
+    {
+        $this->request->method('getContent')->willReturn(json_encode([
+            'event' => 'charge.success',
+            'data' => ['status' => 'success', 'reference' => 'ORDER_005', 'paid_at' => $paidAt],
+        ]));
+        $this->givenVerifiedSignature();
+        $this->paystackClient->method('verifyTransaction')
+            ->willThrowException(new ApiException('Invalid key', $status));
+        $errors = [];
+        $this->logger->method('error')->willReturnCallback(function ($message, array $context = []) use (&$errors) {
+            $errors[] = [$message, $context];
+        });
+
+        $this->eventManager->expects($this->never())->method('dispatch');
+        $this->rawResult->expects($this->once())->method('setHttpResponseCode')->with(503);
+        $this->rawResult->expects($this->once())->method('setContents')->with('unverified');
+
+        $this->controller->execute();
+
+        $this->assertCount(1, $errors);
+        $this->assertStringContainsString("refused the store's key", $errors[0][0]);
+        $this->assertStringContainsString('will be retried', $errors[0][0]);
+        $this->assertSame(['error' => 'Invalid key'], $errors[0][1]);
+    }
+
+    /**
+     * @return array<string, array{0: int}>
+     */
+    public static function otherGatewayStatusProvider(): array
+    {
+        return ['bad request' => [400], 'not found' => [404], 'rate limited' => [429], 'server error' => [500]];
+    }
+
+    /**
+     * @dataProvider otherGatewayStatusProvider
+     */
+    public function testAnyOtherRejectionOfAnOldChargeIsStillAcknowledged(int $status): void
+    {
+        $this->request->method('getContent')->willReturn(json_encode([
+            'event' => 'charge.success',
+            'data' => ['status' => 'success', 'reference' => 'ORDER_005', 'paid_at' => '2020-01-01T00:00:00.000Z'],
+        ]));
+        $this->givenVerifiedSignature();
+        $this->paystackClient->method('verifyTransaction')
+            ->willThrowException(new ApiException('refused', $status));
+
+        $this->rawResult->expects($this->once())->method('setHttpResponseCode')->with(200);
+
+        $this->controller->execute();
+    }
+
+    /**
      * ApiException means Paystack itself answered with a permanent gateway
      * rejection (e.g. "Transaction reference not found"), not a genuine
      * transient network failure — indistinguishable from one without a

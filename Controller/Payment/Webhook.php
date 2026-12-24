@@ -140,9 +140,21 @@ class Webhook extends AbstractPaystackStandard
                     break;
             }
         } catch (\Pstk\Paystack\Gateway\Exception\ApiException $e) {
+            // A refused key says nothing about the charge, and a retry can confirm it
+            // once the key is fixed.
+            if ($e->isKeyRefused()) {
+                $this->logger->error(
+                    "Paystack Webhook: Paystack refused the store's key, so webhooks will be retried. "
+                        . "Check the secret or restricted key and its permissions, and that nothing between "
+                        . "the store and Paystack is blocking the request",
+                    ['error' => $e->getMessage()]
+                );
+                return $this->respond($result, 503, "unverified");
+            }
+
             // ApiException means Paystack itself answered with a permanent
             // gateway rejection (4xx status, body.status === false — e.g.
-            // "Transaction reference not found", an auth failure), not a
+            // "Transaction reference not found"), not a
             // transient network problem — but that is indistinguishable here
             // from a genuine timeout without some recency signal. No verify
             // response exists at this catch site (verifyTransaction() itself

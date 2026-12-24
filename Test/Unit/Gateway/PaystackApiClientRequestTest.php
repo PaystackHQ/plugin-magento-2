@@ -342,4 +342,29 @@ class PaystackApiClientRequestTest extends TestCase
 
         $this->assertSame([], FakeCurl::$requests);
     }
+
+    /**
+     * @return array<string, array{0: int, 1: bool}>
+     */
+    public static function refusedKeyStatusProvider(): array
+    {
+        return [
+            'no answer' => [0, false],
+            'ok with a false flag' => [200, false],
+            'bad request' => [400, false],
+            'unauthorised' => [401, true],
+            'forbidden' => [403, true],
+            'not found' => [404, false],
+            'rate limited' => [429, false],
+            'server error' => [500, false],
+        ];
+    }
+
+    /**
+     * @dataProvider refusedKeyStatusProvider
+     */
+    public function testOnlyUnauthorisedAndForbiddenMeanARefusedKey(int $status, bool $isRefused): void
+    {
+        $this->assertSame($isRefused, (new ApiException('refused', $status))->isKeyRefused());
+    }
 }
