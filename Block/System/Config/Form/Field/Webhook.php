@@ -39,13 +39,17 @@ class Webhook extends \Magento\Config\Block\System\Config\Form\Field
     protected function _getElementHtml(AbstractElement $element)
     {
         try {
-            $webhookUrl = $this->_storeManager->getStore()->getBaseUrl() . 'paystack/payment/webhook';
-        } catch (\Exception $e) {
+            $website = (string) $this->getRequest()->getParam('website');
+            $store = $website === ''
+                ? $this->_storeManager->getStore()
+                : $this->_storeManager->getWebsite($website)->getDefaultStore();
+            $webhookUrl = $store->getBaseUrl() . 'paystack/payment/webhook';
+        } catch (\Throwable $e) {
             $webhookUrl = '{{store_base_url}}paystack/payment/webhook';
         }
 
         $value = "You may login to <a target=\"_blank\" href=\"https://dashboard.paystack.co/#/settings/developer\">Paystack Developer Settings</a> to update your Webhook URL to:<br><br>"
-                . "<strong style='color:red;'>$webhookUrl</strong>";
+                . "<strong style='color:red;'>" . $this->escapeHtml($webhookUrl) . "</strong>";
 
         $element->setValue($webhookUrl);
 
