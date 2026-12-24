@@ -3,9 +3,13 @@
 namespace Pstk\Paystack\Test\Unit\Controller\Payment;
 
 use PHPUnit\Framework\TestCase;
+use Pstk\Paystack\Test\Unit\Fixture\FailsAtPaystack;
+use Pstk\Paystack\Test\Unit\Fixture\StubsFailurePageSession;
 use PHPUnit\Framework\MockObject\MockObject;
 use Pstk\Paystack\Controller\Payment\Setup;
 use Pstk\Paystack\Gateway\PaystackApiClient;
+use Pstk\Paystack\Gateway\HttpTransport;
+use Pstk\Paystack\Test\Unit\Fixture\RestrictedKeys;
 use Pstk\Paystack\Gateway\Validator\TransactionValidator;
 use Pstk\Paystack\Gateway\Exception\ApiException;
 use Pstk\Paystack\Model\Payment\Paystack;
@@ -32,6 +36,12 @@ use Psr\Log\LoggerInterface;
 
 class SetupTest extends TestCase
 {
+    use FailsAtPaystack;
+    use StubsFailurePageSession;
+
+    private const START_FAILED = 'We could not start your Paystack payment. Please try again or contact support '
+        . 'if the problem continues.';
+
     /** @var MockObject|PaystackApiClient */
     private $paystackClient;
 
@@ -59,10 +69,17 @@ class SetupTest extends TestCase
     /** @var MockObject|TransactionValidator */
     private $transactionValidator;
 
-    private function createController(): Setup
+    /** @var string[] Paths redirected to */
+    private $redirects = [];
+
+    /** @var string[] Calls that reached the transport, as "method path" */
+    private $sent = [];
+
+    private function createController(?PaystackApiClient $client = null, ?LoggerInterface $logger = null): Setup
     {
-        $this->paystackClient = $this->createMock(PaystackApiClient::class);
+        $this->paystackClient = $client ?? $this->createMock(PaystackApiClient::class);
         $this->checkoutSession = $this->createMock(CheckoutSession::class);
+        $this->stubFailurePageSession($this->checkoutSession);
         $this->orderInterface = $this->createMock(Order::class);
         $this->paymentHelper = $this->createMock(PaymentHelper::class);
         $this->storeManager = $this->createMock(StoreManagerInterface::class);
@@ -87,7 +104,11 @@ class SetupTest extends TestCase
         $context->method('getObjectManager')->willReturn($this->createMock(\Magento\Framework\ObjectManagerInterface::class));
         $context->method('getEventManager')->willReturn($this->createMock(EventManager::class));
         $context->method('getMessageManager')->willReturn($this->messageManager);
-        $context->method('getRedirect')->willReturn($this->createMock(RedirectInterface::class));
+        $redirector = $this->createMock(RedirectInterface::class);
+        $redirector->method('redirect')->willReturnCallback(function ($response, $path) {
+            $this->redirects[] = $path;
+        });
+        $context->method('getRedirect')->willReturn($redirector);
         $context->method('getActionFlag')->willReturn($this->createMock(\Magento\Framework\App\ActionFlag::class));
         $context->method('getView')->willReturn($this->createMock(\Magento\Framework\App\ViewInterface::class));
         $context->method('getUrl')->willReturn($this->createMock(\Magento\Framework\UrlInterface::class));
@@ -108,7 +129,7 @@ class SetupTest extends TestCase
             $this->storeManager,
             $this->createMock(EventManager::class),
             $request,
-            $this->createMock(LoggerInterface::class),
+            $logger ?? $this->createMock(LoggerInterface::class),
             $this->paystackClient,
             $this->transactionValidator,
             $this->createMock(PaymentSettlement::class),
@@ -461,8 +482,8 @@ class SetupTest extends TestCase
         // The raw ApiException message ("Invalid key" — built from curl_error()
         // and Paystack's raw response body in real use) must never reach the
         // customer-facing failure page; only the fixed, safe string may.
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage')
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage')
             ->with($this->callback(function ($message) {
                 $text = (string) $message;
                 return !str_contains($text, 'Invalid key')
@@ -511,8 +532,8 @@ class SetupTest extends TestCase
         $this->paystackClient->method('initializeTransaction')
             ->willThrowException(new \RuntimeException('unexpected internal detail'));
 
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage')
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage')
             ->with($this->callback(function ($message) {
                 $text = (string) $message;
                 return !str_contains($text, 'unexpected internal detail')
@@ -520,5 +541,287 @@ class SetupTest extends TestCase
             }));
 
         $controller->execute();
+    }
+
+    public function testTheInitializeRequestKeepsItsExactFields(): void
+    {
+        $controller = $this->createController();
+        $this->primeOrder(5000.00, 'NGN');
+        $this->transactionValidator->method('expectedSubunits')->willReturn(500000);
+
+        $sent = null;
+        $this->paystackClient->expects($this->once())
+            ->method('initializeTransaction')
+            ->willReturnCallback(function (array $params) use (&$sent) {
+                $sent = $params;
+
+                return (object) ['data' => (object) ['authorization_url' => 'https://checkout.paystack.com/abc123']];
+            });
+
+        $controller->execute();
+
+        $expected = [
+            'first_name' => 'John',
+            'last_name' => 'Doe',
+            'amount' => 500000,
+            'email' => 'john@example.com',
+            'reference' => '000000001',
+            'currency' => 'NGN',
+            'callback_url' => 'https://example.com/paystack/payment/callback',
+            'metadata' => ['custom_fields' => [
+                ['display_name' => 'Plugin', 'variable_name' => 'plugin', 'value' => 'magento-2'],
+            ]],
+        ];
+        ksort($expected);
+        ksort($sent);
+        $this->assertSame($expected, $sent);
+    }
+
+    public function testAFailureWithoutAMessageClearsAnEarlierOne(): void
+    {
+        $controller = $this->createController();
+        $other = $this->createMock(MethodInterface::class);
+        $other->method('getCode')->willReturn('checkmo');
+        $lastOrder = $this->createMock(Order::class);
+        $lastOrder->method('getIncrementId')->willReturn('000000002');
+        $order = $this->createMock(Order::class);
+        $payment = $this->createMock(Payment::class);
+        $payment->method('getMethod')->willReturn(Paystack::CODE);
+        $order->method('getPayment')->willReturn($payment);
+        $this->checkoutSession->method('getLastRealOrder')->willReturn($lastOrder);
+        $this->orderInterface->method('loadByIncrementId')->willReturn($order);
+        $this->paymentHelper->method('getMethodInstance')->willReturn($other);
+        $this->failurePage->expects($this->never())->method('setErrorMessage');
+
+        $controller->execute();
+
+        $this->assertSame([''], $this->failureWrites);
+    }
+
+    public function testAFailureWithoutAMessageOrFailurePageAddsNoEmptyMessage(): void
+    {
+        $controller = $this->createController();
+        $this->lastQuoteId = $this->lastOrderId = null;
+        $other = $this->createMock(MethodInterface::class);
+        $other->method('getCode')->willReturn('checkmo');
+        $lastOrder = $this->createMock(Order::class);
+        $lastOrder->method('getIncrementId')->willReturn('000000002');
+        $order = $this->createMock(Order::class);
+        $payment = $this->createMock(Payment::class);
+        $payment->method('getMethod')->willReturn(Paystack::CODE);
+        $order->method('getPayment')->willReturn($payment);
+        $this->checkoutSession->method('getLastRealOrder')->willReturn($lastOrder);
+        $this->orderInterface->method('loadByIncrementId')->willReturn($order);
+        $this->paymentHelper->method('getMethodInstance')->willReturn($other);
+        $this->messageManager->expects($this->never())->method('addErrorMessage');
+
+        $controller->execute();
+
+        $this->assertSame([], $this->failureWrites);
+    }
+
+    /**
+     * @return array{0: Setup, 1: MockObject|Order}
+     */
+    private function createFailingController(PaystackApiClient $client): array
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $this->recordLines($logger);
+        $controller = $this->createController($client, $logger);
+        $order = $this->primeOrder(5000.00, 'NGN');
+        $order->method('getStatus')->willReturn('pending');
+        $this->transactionValidator->method('expectedSubunits')->willReturn(500000);
+
+        return [$controller, $order];
+    }
+
+    /**
+     * @dataProvider paystackFailureProvider
+     */
+    public function testAPaystackFailureLogsNoCredentialAndShowsTheGenericMessage(array $response): void
+    {
+        [$controller] = $this->createFailingController($this->failingClient($response));
+
+        $controller->execute();
+
+        $this->assertNoCredentialIn($this->lines);
+        $this->assertSame([self::START_FAILED], $this->failureWrites);
+        $this->assertSame(['error'], array_keys($this->lines[0][2]));
+        $this->assertIsString($this->lines[0][2]['error']);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string}> A paystackFailureProvider() case and
+     *     what the log names
+     */
+    public static function refusedKeyProvider(): array
+    {
+        return [
+            'missing permission' => ['scope refusal', 'Transactions write'],
+            'another 403' => ['another 403', 'Not allowed for this business'],
+            'refused key' => ['refused key', 'Invalid key'],
+        ];
+    }
+
+    /**
+     * @dataProvider refusedKeyProvider
+     */
+    public function testARefusedKeyIsLoggedButNotWrittenToTheOrder(string $failure, string $logged): void
+    {
+        $response = self::paystackFailureProvider()[$failure][0];
+        [$controller, $order] = $this->createFailingController($this->failingClient($response));
+        $order->expects($this->once())
+            ->method('addStatusToHistory')
+            ->with('pending', "Paystack: the payment could not be started. See the store's log.");
+        $this->orderRepository->expects($this->once())->method('save')->with($order);
+
+        $controller->execute();
+
+        $this->assertStringContainsString($logged, $this->lines[0][2]['error']);
+    }
+
+    public function testAnyOtherPaystackRefusalStillReachesTheOrderHistory(): void
+    {
+        $response = [
+            'status' => 400,
+            'body' => '{"status":false,"message":"Currency not supported"}',
+            'error' => null,
+            'errno' => 0,
+        ];
+        [$controller, $order] = $this->createFailingController($this->failingClient($response));
+        $order->expects($this->once())
+            ->method('addStatusToHistory')
+            ->with('pending', 'Currency not supported');
+
+        $controller->execute();
+    }
+
+    /**
+     * A real client whose initialize succeeds and whose look-up gets the given answer.
+     */
+    private function clientWithLookUp(array $lookUp): PaystackApiClient
+    {
+        $method = $this->createMock(MethodInterface::class);
+        $method->method('getConfigData')->willReturnCallback(function ($field) {
+            return ['test_mode' => true, 'test_secret_key' => RestrictedKeys::restricted()][$field] ?? null;
+        });
+        $helper = $this->createMock(PaymentHelper::class);
+        $helper->method('getMethodInstance')->willReturn($method);
+
+        $transport = $this->createMock(HttpTransport::class);
+        $transport->method('send')->willReturnCallback(function (string $method, string $path) use ($lookUp) {
+            $this->sent[] = "$method $path";
+
+            return $method === 'GET' ? $lookUp : [
+                'status' => 200,
+                'body' => '{"status":true,"data":{"authorization_url":"https://checkout.paystack.com/abc123"}}',
+                'error' => null,
+                'errno' => 0,
+            ];
+        });
+
+        return new PaystackApiClient($helper, null, $transport);
+    }
+
+    /**
+     * @return array<string, array{0: string}> paystackFailureProvider() cases
+     */
+    public static function refusedLookUpProvider(): array
+    {
+        return [
+            'unauthorised' => ['refused key'],
+            'missing permission' => ['scope refusal'],
+            'another 403' => ['another 403'],
+        ];
+    }
+
+    /**
+     * @dataProvider refusedLookUpProvider
+     */
+    public function testAKeyThatCannotConfirmThePaymentSendsNobodyToPay(string $failure): void
+    {
+        $lookUp = self::paystackFailureProvider()[$failure][0];
+        [$controller, $order] = $this->createFailingController($this->clientWithLookUp($lookUp));
+        $this->redirect->expects($this->never())->method('setUrl');
+        $order->expects($this->once())
+            ->method('addStatusToHistory')
+            ->with('pending', "Paystack: the payment could not be started. See the store's log.");
+        $this->orderRepository->expects($this->once())->method('save')->with($order);
+
+        $controller->execute();
+
+        $this->assertSame(['POST /transaction/initialize', 'GET /transaction/verify/000000001'], $this->sent);
+        $this->assertSame([self::START_FAILED], $this->failureWrites);
+        $this->assertSame(['checkout/onepage/failure'], $this->redirects);
+        $this->assertNoCredentialIn($this->lines);
+    }
+
+    /**
+     * @return array<string, array{0: array}> What HttpTransport::send() returns
+     */
+    public static function passingLookUpProvider(): array
+    {
+        $answer = function (int $status, string $body): array {
+            return ['status' => $status, 'body' => $body, 'error' => null, 'errno' => 0];
+        };
+
+        return [
+            'timed out' => [['status' => 0, 'body' => '', 'error' => 'Operation timed out', 'errno' => 28]],
+            'rate limited' => [$answer(429, '{"status":false,"message":"Too many requests"}')],
+            'server error' => [$answer(500, '{"status":false,"message":"Server error"}')],
+            'unreadable answer' => [$answer(200, '<html></html>')],
+        ];
+    }
+
+    /**
+     * @dataProvider passingLookUpProvider
+     */
+    public function testAPassingLookUpFailureStillSendsTheCustomerToPay(array $lookUp): void
+    {
+        [$controller, $order] = $this->createFailingController($this->clientWithLookUp($lookUp));
+        $this->redirect->expects($this->once())->method('setUrl')->with('https://checkout.paystack.com/abc123');
+        $order->expects($this->never())->method('addStatusToHistory');
+
+        $controller->execute();
+
+        $this->assertCount(2, $this->sent);
+        $this->assertSame([], $this->failureWrites);
+        $this->assertSame([], $this->redirects);
+        $this->assertCount(1, $this->lines);
+        $this->assertSame('warning', $this->lines[0][0]);
+        $this->assertSame('Paystack setup: could not check the new transaction', $this->lines[0][1]);
+    }
+
+    public function testAFaultWhileCheckingTheTransactionStillSendsTheCustomerToPay(): void
+    {
+        $client = $this->createMock(PaystackApiClient::class);
+        $client->method('initializeTransaction')->willReturn(
+            (object) ['data' => (object) ['authorization_url' => 'https://checkout.paystack.com/abc123']]
+        );
+        $client->method('lookUpTransaction')->willThrowException(new \TypeError('boom'));
+        [$controller, $order] = $this->createFailingController($client);
+        $this->redirect->expects($this->once())->method('setUrl')->with('https://checkout.paystack.com/abc123');
+        $order->expects($this->never())->method('addStatusToHistory');
+
+        $controller->execute();
+
+        $this->assertSame([], $this->failureWrites);
+        $this->assertSame(
+            [['warning', 'Paystack setup: could not check the new transaction', ['error' => 'boom']]],
+            $this->lines
+        );
+    }
+
+    public function testAnyOtherFailureIsLoggedByItsMessageAlone(): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $this->recordLines($logger);
+        $controller = $this->createController(null, $logger);
+        $this->primeOrder(5000.00, 'NGN');
+        $this->transactionValidator->method('expectedSubunits')->willThrowException(new \RuntimeException('boom'));
+
+        $controller->execute();
+
+        $this->assertSame([['error', 'Paystack setup failed', ['error' => 'boom']]], $this->lines);
     }
 }

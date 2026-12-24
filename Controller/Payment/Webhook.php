@@ -76,9 +76,16 @@ class Webhook extends AbstractPaystackStandard
             $this->logger->info("Paystack Webhook: received request");
 
             // Validate webhook signature
-            $signature = $this->request->getHeader('X-Paystack-Signature') ?: '';
-            if (!$signature || !$this->paystackClient->validateWebhookSignature($rawBody, $signature)) {
-                $this->logger->warning("Paystack Webhook: signature validation failed");
+            $verification = $this->paystackClient->verifyWebhookSignature(
+                $rawBody,
+                (string) $this->request->getHeader('Paystack-Signature'),
+                (string) $this->request->getHeader('X-Paystack-Signature')
+            );
+            if (($verification['valid'] ?? false) !== true) {
+                $this->logger->warning(
+                    "Paystack Webhook: signature validation failed",
+                    ['reason' => $verification['reason'] ?? null]
+                );
                 return $this->respond($result, 401, "auth failed");
             }
 
@@ -133,9 +140,21 @@ class Webhook extends AbstractPaystackStandard
                     break;
             }
         } catch (\Pstk\Paystack\Gateway\Exception\ApiException $e) {
+            // A refused key says nothing about the charge, and a retry can confirm it
+            // once the key is fixed.
+            if ($e->isKeyRefused()) {
+                $this->logger->error(
+                    "Paystack Webhook: Paystack refused the store's key, so webhooks will be retried. "
+                        . "Check the secret or restricted key and its permissions, and that nothing between "
+                        . "the store and Paystack is blocking the request",
+                    ['error' => $e->getMessage()]
+                );
+                return $this->respond($result, 503, "unverified");
+            }
+
             // ApiException means Paystack itself answered with a permanent
             // gateway rejection (4xx status, body.status === false — e.g.
-            // "Transaction reference not found", an auth failure), not a
+            // "Transaction reference not found"), not a
             // transient network problem — but that is indistinguishable here
             // from a genuine timeout without some recency signal. No verify
             // response exists at this catch site (verifyTransaction() itself
@@ -205,7 +224,7 @@ class Webhook extends AbstractPaystackStandard
         $registration = $this->paymentSettlement->register(
             $transactionDetails,
             $order,
-            $this->paystackClient->isTestMode()
+            $this->paystackClient->isOrderInTestMode($order)
         );
         $reason = $registration['reason'];
         // The settled instance register() actually mutated and saved — not
@@ -222,7 +241,10 @@ class Webhook extends AbstractPaystackStandard
             // Only reported to Paystack's plugin tracker once the settlement
             // gate has actually passed — logging it earlier told Paystack a
             // charge succeeded even for rejected settlements.
-            $this->paystackClient->logTransactionSuccess($reference, $this->configProvider->getPublicKey());
+            $publicKey = $this->configProvider->getPublicKey();
+            if ($publicKey !== '') {
+                $this->paystackClient->logTransactionSuccess($reference, $publicKey);
+            }
 
             // dispatch the `payment_verify_after` event to update the order status
             $this->eventManager->dispatch('paystack_payment_verify_after', [

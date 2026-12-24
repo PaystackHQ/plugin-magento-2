@@ -13,17 +13,12 @@ use Psr\Log\LoggerInterface;
  * placed with the Paystack payment method, and live/test domain matching the
  * store's configured mode.
  *
- * expectedSubunits() is the server-side owner of the amount formula
- * Controller/Payment/Setup.php uses to initialize a transaction. The inline
- * checkout path does not call this method: it computes the same ×100 rounding
- * client-side from `quote.totals().grand_total`, so the two formulas must be
- * kept in step by hand. This class does not prevent that divergence — the
- * settlement gate below is what catches it, by rejecting a paid amount that
- * doesn't match what this method says was expected. Zero-decimal currencies
- * (e.g. XOF, RWF) inherit the pre-existing `x100` convention from
- * initialization as-is, so the comparison here stays consistent with init by
- * construction even though Paystack's own subunit convention for those
- * currencies is not separately modeled.
+ * expectedSubunits() owns the amount formula: the redirect and inline flows both
+ * create their transaction with it on the server. Zero-decimal currencies
+ * (e.g. XOF, RWF) get the same `x100` convention at initialization, so the
+ * comparison here stays consistent with it by construction even though
+ * Paystack's own subunit convention for those currencies is not separately
+ * modeled.
  */
 class TransactionValidator
 {
@@ -183,6 +178,20 @@ class TransactionValidator
     }
 
     /**
+     * Whether an order id from the browser or from transaction metadata, if there is one,
+     * is this order's.
+     *
+     * @param mixed $id
+     * @param OrderInterface $order
+     * @return bool
+     */
+    public function isOrderIdAbsentOrMatching($id, OrderInterface $order): bool
+    {
+        return $id === null || $id === ''
+            || (is_scalar($id) && (string) $id === (string) $order->getEntityId());
+    }
+
+    /**
      * True when the order can still be registered as paid: in a pre-payment
      * state (STATE_NEW/STATE_PENDING_PAYMENT) with a positive base amount due.
      * The single definition of that, used by
@@ -215,6 +224,75 @@ class TransactionValidator
             [Order::STATE_CANCELED, Order::STATE_CLOSED, Order::STATE_COMPLETE],
             true
         ) || $order->getBaseTotalDue() <= 0;
+    }
+
+    /**
+     * True when a payment is registered on the order and has not been undone.
+     * A fully paid order is also isClosedForPayment().
+     *
+     * @param OrderInterface $order
+     * @return bool
+     */
+    public function isPaid(OrderInterface $order): bool
+    {
+        return (float) $order->getTotalPaid() > 0
+            && !in_array($order->getState(), [Order::STATE_CANCELED, Order::STATE_CLOSED], true);
+    }
+
+    /**
+     * Whether a transaction, paid or not, asks for another currency or amount than
+     * the order's. Only a readable, different value counts.
+     *
+     * @param object $verifyResponse Full envelope PaystackApiClient::verifyTransaction() returns
+     * @param OrderInterface $order
+     * @return bool
+     */
+    public function chargeDiffersFromOrder(object $verifyResponse, OrderInterface $order): bool
+    {
+        $currency = $verifyResponse->data->currency ?? null;
+        if (is_string($currency) && $currency !== ''
+            && strtoupper($currency) !== strtoupper((string) $order->getOrderCurrencyCode())
+        ) {
+            return true;
+        }
+
+        $expected = $this->expectedSubunits($order);
+        $requested = $this->requestedSubunits($verifyResponse);
+        if ($requested !== null) {
+            return abs($requested - $expected) > self::TOLERANCE_SUBUNITS;
+        }
+
+        // `amount` can carry a fee on top, so only a shortfall counts.
+        $amount = $this->paidSubunits($verifyResponse);
+
+        return $amount !== null && $amount < $expected - self::TOLERANCE_SUBUNITS;
+    }
+
+    /**
+     * Whether an unsuccessful transaction may still be paid without the customer
+     * doing anything more in this checkout. An `ongoing` card payment is one left
+     * at the bank's page, which the customer has to finish there.
+     *
+     * @param object $verifyResponse Full envelope PaystackApiClient::verifyTransaction() returns
+     * @return bool
+     */
+    public function mayStillComplete(object $verifyResponse): bool
+    {
+        $data = $verifyResponse->data ?? null;
+        $status = $data->status ?? null;
+        if ($status === 'ongoing') {
+            return ($data->channel ?? null) !== 'card';
+        }
+
+        // Wider than STATUSES_IN_FLIGHT, which decides settlement; this decides whether an order may go.
+        if (in_array($status, array_merge(self::STATUSES_IN_FLIGHT, ['processing']), true)) {
+            return true;
+        }
+
+        // Paystack reports a bank-app approval it is still waiting for as `abandoned`.
+        $answer = $data->gateway_response ?? null;
+
+        return $status === 'abandoned' && is_string($answer) && strcasecmp(trim($answer), 'Charge pending') === 0;
     }
 
     /**
@@ -292,8 +370,8 @@ class TransactionValidator
      *     callers should use `Model\PaymentSettlement::register()` instead.
      * @param object         $verifyResponse Full envelope PaystackApiClient::verifyTransaction() returns
      * @param OrderInterface $order
-     * @param bool           $testMode Whether the store is configured for Paystack test
-     *     mode. Must come from `PaystackApiClient::isTestMode()`, not from an
+     * @param bool           $testMode Whether the order's store is configured for Paystack
+     *     test mode. Must come from `PaystackApiClient::isOrderInTestMode()`, not from an
      *     independent config read — that would let the two silently disagree.
      * @return string|null Null when settled for this order; otherwise the first failing REASON_* constant
      */

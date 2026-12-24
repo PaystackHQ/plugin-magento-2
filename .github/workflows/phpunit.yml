@@ -84,3 +84,13 @@ jobs:
       # magento/framework ships its own *Test.php files which fatal when loaded.
       - name: Run PHPUnit
         run: Test/Unit/vendor/bin/phpunit -c phpunit.xml --no-coverage
+
+      # The checkout renderer's tests use node built-ins only, so the runner's own node
+      # is enough and nothing is installed. !cancelled() runs them even when an earlier
+      # step failed, so a PHPUnit failure never hides a JavaScript one, or the reverse.
+      - name: Run checkout JavaScript tests
+        if: ${{ !cancelled() }}
+        # Without failglob an unmatched pattern is passed on as text, and node can pass with no tests.
+        run: |
+          shopt -s failglob
+          node --test Test/Unit/Js/*.test.js

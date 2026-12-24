@@ -1,4 +1,27 @@
 <?xml version="1.0"?>
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
-
+    <!-- Without this, Magento passes the constructor's null default and ignores verifier preferences. -->
+    <type name="Pstk\Paystack\Gateway\PaystackApiClient">
+        <arguments>
+            <argument name="signatureVerifier" xsi:type="object">Pstk\Paystack\Gateway\WebhookSignatureVerifier</argument>
+            <argument name="transport" xsi:type="object">Pstk\Paystack\Gateway\HttpTransport</argument>
+        </arguments>
+    </type>
+    <!-- A proxy: the admin form and config commands build ApiKey without needing the checker. -->
+    <type name="Pstk\Paystack\Model\Config\Backend\ApiKey">
+        <arguments>
+            <argument name="permissionChecker" xsi:type="object">Pstk\Paystack\Gateway\RestrictedKey\PermissionChecker\Proxy</argument>
+        </arguments>
+    </type>
+    <type name="Magento\Config\Model\Config\Structure">
+        <plugin name="pstk_paystack_encrypted_field_paths" type="Pstk\Paystack\Plugin\EncryptedFieldPaths" />
+    </type>
+    <type name="Magento\Config\Model\Config\TypePool">
+        <arguments>
+            <argument name="sensitive" xsi:type="array">
+                <item name="payment/pstk_paystack/test_webhook_secret" xsi:type="string">1</item>
+                <item name="payment/pstk_paystack/live_webhook_secret" xsi:type="string">1</item>
+            </argument>
+        </arguments>
+    </type>
 </config>

@@ -15,8 +15,7 @@
  *
  * Hosts (each mapped to only the directive it actually needs — least privilege):
  *   js.paystack.co                         script-src (Inline SDK), connect-src (SDK XHR)
- *   api.paystack.co                        connect-src (SDK calls /checkout/request_inline etc.)
- *   plugin-tracker.paystackintegrations.com connect-src (install/charge tracking POST)
+ *   api.paystack.co                        connect-src (SDK calls transaction/verify_access_code etc.)
  *   checkout.paystack.com                  frame-src (v2 inline popup iframe — verified at runtime)
  *   standard.paystack.co                   frame-src (Standard/redirect flow)
  */
@@ -33,7 +32,6 @@
             <values>
                 <value id="paystack_api" type="host">api.paystack.co</value>
                 <value id="paystack_js" type="host">js.paystack.co</value>
-                <value id="paystack_tracker" type="host">plugin-tracker.paystackintegrations.com</value>
             </values>
         </policy>
         <policy id="frame-src">

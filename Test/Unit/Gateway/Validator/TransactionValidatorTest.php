@@ -1262,4 +1262,125 @@ class TransactionValidatorTest extends TestCase
             'null' => [null, false],
         ];
     }
+
+    /**
+     * @return array<string, array{0: string, 1: mixed, 2: bool}>
+     */
+    public static function paidProvider(): array
+    {
+        return [
+            'processing, paid' => [Order::STATE_PROCESSING, '5000.0000', true],
+            'complete, paid' => [Order::STATE_COMPLETE, 5000.00, true],
+            'held, paid' => [Order::STATE_HOLDED, 5000.00, true],
+            'part paid' => [Order::STATE_NEW, 0.01, true],
+            'nothing paid' => [Order::STATE_PROCESSING, 0.0, false],
+            'never set' => [Order::STATE_NEW, null, false],
+            'cancelled' => [Order::STATE_CANCELED, 5000.00, false],
+            'closed' => [Order::STATE_CLOSED, 5000.00, false],
+        ];
+    }
+
+    /**
+     * @dataProvider paidProvider
+     */
+    public function testIsPaid(string $state, $totalPaid, bool $expected): void
+    {
+        $order = $this->createMock(Order::class);
+        $order->method('getState')->willReturn($state);
+        $order->method('getTotalPaid')->willReturn($totalPaid);
+
+        $this->assertSame($expected, $this->validator->isPaid($order));
+    }
+
+    /**
+     * The order is 5000.00 NGN: 500000 subunits, with a tolerance of one.
+     *
+     * @return array<string, array{0: array, 1: bool}>
+     */
+    public static function chargeProvider(): array
+    {
+        return [
+            'same' => [['currency' => 'NGN', 'requested_amount' => 500000], false],
+            'currency case' => [['currency' => 'ngn'], false],
+            'another currency' => [['currency' => 'KES', 'requested_amount' => 500000], true],
+            'requested at the lower tolerance' => [['requested_amount' => 499999], false],
+            'requested at the upper tolerance' => [['requested_amount' => 500001], false],
+            'requested one below it' => [['requested_amount' => 499998], true],
+            'requested one above it' => [['requested_amount' => 500002], true],
+            'requested as a string' => [['requested_amount' => '500002'], true],
+            'amount ignored when requested is there' => [['requested_amount' => 500000, 'amount' => 1], false],
+            'amount at the tolerance' => [['amount' => 499999], false],
+            'amount one below it' => [['amount' => 499998], true],
+            'amount carrying a fee' => [['amount' => 600000], false],
+            'unreadable values' => [['currency' => ['NGN'], 'requested_amount' => 'x', 'amount' => null], false],
+            'nothing' => [[], false],
+        ];
+    }
+
+    /**
+     * @dataProvider chargeProvider
+     */
+    public function testChargeDiffersFromOrder(array $data, bool $expected): void
+    {
+        $this->assertSame(
+            $expected,
+            $this->validator->chargeDiffersFromOrder(
+                (object) ['data' => (object) $data],
+                $this->makeOrder(5000.00, 'NGN')
+            )
+        );
+    }
+
+    /**
+     * @return array<string, array{0: array, 1: bool}>
+     */
+    public static function mayStillCompleteProvider(): array
+    {
+        $cases = ['no status' => [[], false]];
+        $byStatus = [
+            'pending' => true,
+            'queued' => true,
+            'processing' => true,
+            'abandoned' => false,
+            'failed' => false,
+            'reversed' => false,
+            'success' => false,
+        ];
+        foreach (['card', 'bank_transfer', 'ussd', null] as $channel) {
+            foreach ($byStatus + ['ongoing' => $channel !== 'card'] as $status => $expected) {
+                $cases["$status on " . ($channel ?? 'no channel')] = [
+                    array_filter(['status' => $status, 'channel' => $channel]),
+                    $expected,
+                ];
+            }
+        }
+
+        $answers = [
+            'waiting for the bank app' => ['abandoned', 'Charge pending', true],
+            'in another case and padded' => ['abandoned', '  charge PENDING ', true],
+            'left unpaid' => ['abandoned', 'The transaction was not completed', false],
+            'more than that answer' => ['abandoned', 'Charge pending review', false],
+            'not text' => ['abandoned', ['Charge pending'], false],
+            'on a failed charge' => ['failed', 'Charge pending', false],
+        ];
+        foreach ($answers as $name => [$status, $answer, $expected]) {
+            $cases[$name] = [['status' => $status, 'gateway_response' => $answer], $expected];
+        }
+
+        return $cases;
+    }
+
+    /**
+     * @dataProvider mayStillCompleteProvider
+     */
+    public function testMayStillComplete(array $data, bool $expected): void
+    {
+        $this->assertSame($expected, $this->validator->mayStillComplete((object) ['data' => (object) $data]));
+    }
+
+    public function testAnUnreadableAnswerCannotStillComplete(): void
+    {
+        $this->assertFalse($this->validator->mayStillComplete((object) []));
+        $this->assertFalse($this->validator->mayStillComplete((object) ['data' => 'nope']));
+    }
 }

@@ -13,7 +13,12 @@ Installation Guide
 
 ## Before You Begin
 
-Collect your API keys from the Paystack dashboard under **Settings > API Keys & Webhooks**. You will need both a public key and a secret key. Paystack issues two pairs — one for test mode and one for live mode — and you can install the extension with either.
+In your Paystack Dashboard, go to **Developers > API configuration** and prepare:
+
+- a **restricted key**, with the permissions listed in the User Guide
+- your **webhook signing secret**
+
+Test mode and live mode each have their own. You can install the extension with either. A public key is not needed.
 
 Take a backup of your Magento installation and database before installing on a production store.
 
@@ -74,6 +79,27 @@ php bin/magento cache:flush
 
 For a manual installation, replace the contents of `app/code/Pstk/Paystack/` with the new version and run the same commands. Your configuration is stored in the Magento database and is preserved across upgrades.
 
+In production mode, redeploy static content as shown above. Without it, the checkout keeps using the old payment script.
+
+### Move from a Secret Key to a Restricted Key
+
+If your store was set up with a secret key (`sk_`), it keeps working after the upgrade. We recommend moving to a restricted key, in this order:
+
+1. Upgrade the extension.
+2. Create a restricted key in your Paystack Dashboard.
+3. Copy your webhook signing secret from the same place.
+4. Save both in the Paystack settings. The User Guide describes the fields.
+5. Make a test payment and check that the order reaches **Processing**.
+6. Only then delete the old secret key in your Paystack Dashboard.
+
+Before step 6, open the Paystack settings and check that they no longer say a secret key is saved. A test payment alone does not prove it, because payments also work with the old key. Check too that nothing else, such as another website or an accounting tool, still uses that secret key.
+
+Earlier versions had a public key field. If you ever pasted a secret key into it, treat that key as exposed and replace it. The Paystack settings warn you about this, except for a value that was saved for a single store view. To check for those, look in `var/log/system.log` for "the public key field holds a secret" after a customer has opened the checkout.
+
+### Go Back to an Earlier Version
+
+Versions before restricted keys were supported cannot confirm webhooks with one. After going back, save a secret key in the Paystack settings again. This version does not accept new secret keys, so save it after the downgrade, not before.
+
 ## Uninstall
 
 Disable the module and clear the generated code:
@@ -105,7 +131,7 @@ php bin/magento setup:di:compile
 
 ## Next Steps
 
-With installation complete, see the **User Guide** to enable the extension, add your API keys, choose an integration type, and set up webhooks.
+With installation complete, see the **User Guide** to enable the extension, add your restricted key and webhook signing secret, choose an integration type, and set up webhooks.
 
 ## Support
 

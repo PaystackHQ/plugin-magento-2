@@ -8,6 +8,8 @@
 <sections xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
           xsi:noNamespaceSchemaLocation="urn:magento:mftf:Page/etc/SectionObject.xsd">
     <section name="PaystackPaymentConfigSection">
-        <element name="paystackGroupHeader" type="text" selector="#payment_pstk_paystack-head"/>
+        <element name="paystackGroupHeader" type="text" selector="a[id$='_pstk_paystack-head']"/>
+        <element name="testRestrictedKey" type="input" selector="input[id$='_pstk_paystack_test_secret_key']"/>
+        <element name="testWebhookSigningSecret" type="input" selector="input[id$='_pstk_paystack_test_webhook_secret']"/>
     </section>
 </sections>

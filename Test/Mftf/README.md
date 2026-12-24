@@ -25,7 +25,7 @@ vendor/bin/mftf run:test StorefrontPaystackCheckoutRendersTest
 
 ## Tests
 
-- **PaystackPaymentConfigAvailableTest** – Logs in to admin (`AdminLoginActionGroup`), opens Stores → Configuration → Sales → Payment Methods via the `PaystackPaymentConfigPage` page object, and asserts that “Paystack” is visible.
+- **PaystackPaymentConfigAvailableTest** – Logs in to admin (`AdminLoginActionGroup`), opens Stores → Configuration → Sales → Payment Methods via the `PaystackPaymentConfigPage` page object, and asserts that “Paystack” is visible and that the restricted key and webhook signing secret fields exist.
 - **StorefrontPaystackCheckoutRendersTest** – Guest **storefront checkout** coverage. Creates a simple product, enables Paystack (inline), then drives add-to-cart → checkout → shipping → payment and asserts the checkout actually renders (no infinite loading mask) and the Paystack method appears on the payment step. This is the regression guard for the “checkout does not load” class of failure; the prior suite only covered the admin config screen.
 
 ## Pages

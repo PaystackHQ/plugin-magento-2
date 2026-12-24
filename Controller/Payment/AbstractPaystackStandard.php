@@ -29,6 +29,9 @@ use Pstk\Paystack\Gateway\PaystackApiClient;
 
 abstract class AbstractPaystackStandard extends \Magento\Framework\App\Action\Action {
 
+    protected const START_FAILED_MESSAGE = "We could not start your Paystack payment. Please try again "
+        . "or contact support if the problem continues.";
+
     protected $resultPageFactory;
 
     /**
@@ -147,8 +150,8 @@ abstract class AbstractPaystackStandard extends \Magento\Framework\App\Action\Ac
                 ->get(\Pstk\Paystack\Gateway\Validator\TransactionValidator::class);
         // Same nullable+ObjectManager-fallback pattern, same BC reasoning —
         // wired in via a \Pstk\Paystack\Model\PaymentSettlement\Proxy in
-        // etc/frontend/di.xml so Setup.php/Recreate.php, which never call it,
-        // don't eagerly build its dependency graph. Only TransactionRepositoryInterface
+        // etc/frontend/di.xml so Setup.php, which never calls it, doesn't
+        // eagerly build its dependency graph. Only TransactionRepositoryInterface
         // and SearchCriteriaBuilder are actually deferred by the Proxy —
         // OrderRepositoryInterface is already an eager, direct constructor
         // dependency of this class itself, so the Proxy buys it nothing.
@@ -175,13 +178,59 @@ abstract class AbstractPaystackStandard extends \Magento\Framework\App\Action\Ac
         return $this->method;
     }
     
+    /**
+     * Amount and currency always come from the order.
+     *
+     * @param \Magento\Sales\Model\Order $order
+     * @param array $params
+     * @return object Paystack's initialize response
+     * @throws \Pstk\Paystack\Gateway\Exception\ApiException
+     */
+    protected function initializeForOrder(\Magento\Sales\Model\Order $order, array $params) {
+
+        // Fail closed on a missing order currency. Paystack accepts a null currency
+        // silently and substitutes the integration's own default, so an empty value
+        // here would charge in the wrong currency with a success response and no
+        // trace.
+        $currency = $order->getOrderCurrencyCode();
+        if (!$currency) {
+            throw new \Pstk\Paystack\Gateway\Exception\ApiException(
+                'Cannot start a Paystack transaction: the order has no currency code.'
+            );
+        }
+
+        // Fail closed on a missing/malformed order grand total. A non-numeric or
+        // zero total would silently send amount:0 to Paystack, which would let a
+        // customer "pay" nothing with a success response and no trace.
+        $grandTotal = $order->getGrandTotal();
+        $amount = is_numeric($grandTotal) ? $this->transactionValidator->expectedSubunits($order) : 0;
+        if ($amount <= 0) {
+            throw new \Pstk\Paystack\Gateway\Exception\ApiException(
+                'Cannot start a Paystack transaction: the order has no valid grand total.'
+            );
+        }
+
+        return $this->paystackClient->initializeTransaction(
+            array_merge($params, ['amount' => $amount, 'currency' => $currency])
+        );
+    }
+
     protected function redirectToFinal($successFul = true, $message="") {
         if($successFul){
+            $this->checkoutSession->setErrorMessage('');
             if($message) $this->messageManager->addSuccessMessage(__($message));
             return $this->_redirect('checkout/onepage/success');
-        } else {
-            if($message) $this->messageManager->addErrorMessage(__($message));
-            return $this->_redirect('checkout/onepage/failure');
         }
+
+        // Without these two core's failure page only redirects to the cart, which shows the
+        // message manager's messages and not error_message.
+        if (!$this->checkoutSession->getLastQuoteId() || !$this->checkoutSession->getLastOrderId()) {
+            if($message) $this->messageManager->addErrorMessage(__($message));
+            return $this->_redirect('checkout/cart');
+        }
+
+        // Core's failure page prints the session's error_message, not the message manager's.
+        $this->checkoutSession->setErrorMessage($message ? (string) __($message) : '');
+        return $this->_redirect('checkout/onepage/failure');
     }
 }
