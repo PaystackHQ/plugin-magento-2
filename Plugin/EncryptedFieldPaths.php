@@ -4,6 +4,7 @@ namespace Pstk\Paystack\Plugin;
 
 use Magento\Config\Model\Config\Backend\Encrypted;
 use Magento\Config\Model\Config\Structure;
+use Pstk\Paystack\Model\Config\Backend\ApiKey;
 use Pstk\Paystack\Model\Config\Backend\WebhookSecret;
 
 /**
@@ -12,6 +13,7 @@ use Pstk\Paystack\Model\Config\Backend\WebhookSecret;
 class EncryptedFieldPaths
 {
     private const BACKEND_MODELS = [
+        ApiKey::class,
         WebhookSecret::class,
     ];
 

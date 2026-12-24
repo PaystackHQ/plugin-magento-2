@@ -8,8 +8,6 @@ use Pstk\Paystack\Model\Payment\Paystack as PaystackModel;
 
 class PaystackApiClient
 {
-    private const BASE_URL = 'https://api.paystack.co';
-
     /** @var PaymentHelper */
     private $paymentHelper;
 
@@ -19,10 +17,17 @@ class PaystackApiClient
     /** @var WebhookSignatureVerifier */
     private $signatureVerifier;
 
-    public function __construct(PaymentHelper $paymentHelper, ?WebhookSignatureVerifier $signatureVerifier = null)
-    {
+    /** @var HttpTransport */
+    private $transport;
+
+    public function __construct(
+        PaymentHelper $paymentHelper,
+        ?WebhookSignatureVerifier $signatureVerifier = null,
+        ?HttpTransport $transport = null
+    ) {
         $this->paymentHelper = $paymentHelper;
         $this->signatureVerifier = $signatureVerifier ?: new WebhookSignatureVerifier();
+        $this->transport = $transport ?: new HttpTransport();
     }
 
     /**
@@ -87,6 +92,11 @@ class PaystackApiClient
      */
     public function verifyTransaction(string $reference): object
     {
+        // curl collapses these dot segments, which turns the request into one for another route.
+        if ($reference === '.' || $reference === '..') {
+            throw new ApiException('Invalid transaction reference');
+        }
+
         return $this->request('GET', '/transaction/verify/' . rawurlencode($reference));
     }
 
@@ -167,39 +177,20 @@ class PaystackApiClient
      */
     private function request(string $method, string $endpoint, ?array $data = null): object
     {
-        $url = self::BASE_URL . $endpoint;
+        $response = $this->transport->send(
+            $method,
+            $endpoint,
+            $this->getSecretKey(),
+            $data === null ? null : (string) json_encode($data),
+            30
+        );
 
-        $ch = curl_init();
-        curl_setopt_array($ch, [
-            CURLOPT_URL => $url,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER => [
-                'Authorization: Bearer ' . $this->getSecretKey(),
-                'Content-Type: application/json',
-            ],
-            CURLOPT_TIMEOUT => 30,
-        ]);
-
-        if ($method === 'POST' && $data !== null) {
-            curl_setopt($ch, CURLOPT_POST, true);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+        if ($response['error'] !== null) {
+            throw new ApiException('Paystack API request failed: ' . $response['error']);
         }
 
-        $response = curl_exec($ch);
-
-        if (curl_errno($ch)) {
-            $error = curl_error($ch);
-            throw new ApiException('Paystack API request failed: ' . $error);
-        }
-
-        $statusCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        // Note: curl_close() is intentionally omitted. Since PHP 8.0 the curl handle is a
-        // \CurlHandle object that is freed automatically, and calling curl_close() emits a
-        // deprecation notice on PHP 8.5 which Magento escalates to an exception — that was
-        // aborting verifyPayment() after a successful charge ("payment verification failed"
-        // while the payment went through).
-
-        $body = json_decode($response);
+        $statusCode = $response['status'];
+        $body = json_decode($response['body']);
 
         if (!$body) {
             throw new ApiException('Invalid JSON response from Paystack API', $statusCode);

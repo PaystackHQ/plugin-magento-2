@@ -41,6 +41,15 @@ abstract class Credential extends Encrypted
     }
 
     /**
+     * @return string 'test' or 'live', from the name of the field being saved
+     */
+    protected function fieldMode(): string
+    {
+        // Core also exposes these fields as payment_us/..., payment_gb/... and so on.
+        return strpos((string) $this->getPath(), '/live_') !== false ? 'live' : 'test';
+    }
+
+    /**
      * @param Phrase $reason Must not contain the submitted value
      * @return LocalizedException
      */
@@ -48,8 +57,8 @@ abstract class Credential extends Encrypted
     {
         // "Use Default" deletions are committed before beforeSave() runs, so a refusal cannot undo them.
         return new LocalizedException(__(
-            '%1 No new values were saved. In the admin, any "Use Default" or "Use system value" box you ticked '
-            . 'was still applied.',
+            '%1 Nothing you entered in this save was kept, including other fields, so enter everything again when '
+            . 'you retry. In the admin, any "Use Default" or "Use system value" box you ticked was still applied.',
             $reason
         ));
     }

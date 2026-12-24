@@ -16,8 +16,8 @@ use Pstk\Paystack\Test\Unit\Fixture\WebhookSigning;
 class WebhookSecretTest extends TestCase
 {
     private const USE_DEFAULT_NOTICE =
-        'No new values were saved. In the admin, any "Use Default" or "Use system value" box you ticked '
-        . 'was still applied.';
+        'Nothing you entered in this save was kept, including other fields, so enter everything again when you '
+        . 'retry. In the admin, any "Use Default" or "Use system value" box you ticked was still applied.';
 
     /** @var MockObject|ScopeConfigInterface */
     private $config;
@@ -216,5 +216,36 @@ class WebhookSecretTest extends TestCase
         } catch (LocalizedException $e) {
             $this->assertStringNotContainsString(WebhookSigning::secret(), $e->getMessage());
         }
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public static function fieldPathProvider(): array
+    {
+        return [
+            'test' => ['payment/pstk_paystack/test_webhook_secret', 'Test signing secret: '],
+            'live' => ['payment/pstk_paystack/live_webhook_secret', 'Live signing secret: '],
+            'US test' => ['payment_us/pstk_paystack/test_webhook_secret', 'Test signing secret: '],
+            'GB live' => ['payment_gb/pstk_paystack/live_webhook_secret', 'Live signing secret: '],
+        ];
+    }
+
+    /**
+     * @dataProvider fieldPathProvider
+     */
+    public function testRefusalNamesItsField(string $path, string $prefix): void
+    {
+        $this->model->setPath($path);
+        $this->model->setValue('not-a-signing-secret');
+
+        $this->expectException(LocalizedException::class);
+        $this->expectExceptionMessage(
+            $prefix . 'This is not a Paystack webhook signing secret. Signing secrets start with whsec_. Copy the '
+            . 'full, unmasked secret from your Paystack Dashboard: Developers > API configuration > Webhook '
+            . 'signing secret. ' . self::USE_DEFAULT_NOTICE
+        );
+
+        $this->model->beforeSave();
     }
 }

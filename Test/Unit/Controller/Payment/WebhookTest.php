@@ -1980,7 +1980,7 @@ class WebhookTest extends TestCase
 
         return $this->getMockBuilder(PaystackApiClient::class)
             ->setConstructorArgs([$paymentHelper])
-            ->onlyMethods(['verifyTransaction'])
+            ->onlyMethods(['verifyTransaction', 'logTransactionSuccess'])
             ->getMock();
     }
 

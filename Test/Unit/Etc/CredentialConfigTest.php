@@ -4,7 +4,10 @@ namespace Pstk\Paystack\Test\Unit\Etc;
 
 use Magento\Config\Model\Config\Backend\Encrypted;
 use PHPUnit\Framework\TestCase;
+use Pstk\Paystack\Gateway\HttpTransport;
+use Pstk\Paystack\Gateway\RestrictedKey\PermissionChecker;
 use Pstk\Paystack\Gateway\WebhookSignatureVerifier;
+use Pstk\Paystack\Model\Config\Backend\ApiKey;
 use Pstk\Paystack\Model\Config\Backend\WebhookSecret;
 use Pstk\Paystack\Plugin\EncryptedFieldPaths;
 
@@ -89,7 +92,7 @@ class CredentialConfigTest extends TestCase
     public function testFieldLabelsNameTheirOwnMode(string $mode): void
     {
         $labels = [
-            'secret_key' => 'Secret Key',
+            'secret_key' => 'Restricted Key',
             'public_key' => 'Public Key',
             'webhook_secret' => 'Webhook Signing Secret',
         ];
@@ -140,6 +143,66 @@ class CredentialConfigTest extends TestCase
         $this->assertStringContainsString($mode . ' secret', $comment);
         $this->assertStringNotContainsString($otherMode . ' secret', $comment);
         $this->assertStringContainsString('same Paystack account', $comment);
+    }
+
+    /**
+     * @dataProvider modeProvider
+     */
+    public function testKeyFieldIsObscuredAndValidated(string $mode): void
+    {
+        $field = $this->systemField($mode . '_secret_key');
+
+        $this->assertSame('obscure', (string) $field['type']);
+        $this->assertSame('label comment', (string) $field['translate']);
+        $this->assertSame(ApiKey::class, (string) $field->backend_model);
+        $this->assertSame(
+            'Starts with rk_' . $mode . '_. Create it in your Paystack Dashboard: Developers > API configuration > '
+            . 'Restricted API keys. Give it only Transactions read and Transactions write. A restricted key also '
+            . 'needs the webhook signing secret below, or webhooks will be refused. A secret key (sk_) saved '
+            . 'earlier keeps working, but cannot be entered again once it is replaced, cleared or set to Use '
+            . 'Default. If you set an expiry date, replace the key before then or payments will stop.',
+            (string) $field->comment
+        );
+    }
+
+    /**
+     * @dataProvider modeProvider
+     */
+    public function testKeyIsDecryptedByTheCoreModel(string $mode): void
+    {
+        $field = $this->element($this->load('config.xml'), '/config/default/payment/pstk_paystack/' . $mode . '_secret_key');
+
+        $this->assertSame(Encrypted::class, (string) $field['backend_model']);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: string}>
+     */
+    public static function diArgumentProvider(): array
+    {
+        return [
+            'proxied checker' => [ApiKey::class, 'permissionChecker', PermissionChecker::class . '\\Proxy'],
+            'transport' => ['Pstk\\Paystack\\Gateway\\PaystackApiClient', 'transport', HttpTransport::class],
+        ];
+    }
+
+    /**
+     * @dataProvider diArgumentProvider
+     */
+    public function testDiSuppliesTheCollaborator(string $type, string $name, string $expected): void
+    {
+        $argument = $this->element(
+            $this->load('di.xml'),
+            '//type[@name="' . $type . '"]/arguments/argument[@name="' . $name . '"]'
+        );
+
+        $this->assertSame('object', (string) $argument->attributes('xsi', true)['type']);
+        $this->assertSame($expected, trim((string) $argument));
+    }
+
+    public function testAdminAreaAddsNoDependencyInjection(): void
+    {
+        $this->assertCount(0, $this->load('adminhtml/di.xml')->children());
     }
 
     public function testFieldPathsPluginIsRegistered(): void

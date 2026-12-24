@@ -26,10 +26,7 @@ services:
     container_name: paystack-magento
     build: .
     ports:
-      - "8080:80"
-    environment:
-      - PAYSTACK_TEST_PK=${PAYSTACK_TEST_PK}
-      - PAYSTACK_TEST_SK=${PAYSTACK_TEST_SK}
+      - "127.0.0.1:8080:80"
     volumes:
       - ..:/var/www/html/app/code/Pstk/Paystack
       # Mask the unit-test dependency tree. The whole repo is mounted as a Magento

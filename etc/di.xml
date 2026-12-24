@@ -4,6 +4,13 @@
     <type name="Pstk\Paystack\Gateway\PaystackApiClient">
         <arguments>
             <argument name="signatureVerifier" xsi:type="object">Pstk\Paystack\Gateway\WebhookSignatureVerifier</argument>
+            <argument name="transport" xsi:type="object">Pstk\Paystack\Gateway\HttpTransport</argument>
+        </arguments>
+    </type>
+    <!-- A proxy: the admin form and config commands build ApiKey without needing the checker. -->
+    <type name="Pstk\Paystack\Model\Config\Backend\ApiKey">
+        <arguments>
+            <argument name="permissionChecker" xsi:type="object">Pstk\Paystack\Gateway\RestrictedKey\PermissionChecker\Proxy</argument>
         </arguments>
     </type>
     <type name="Magento\Config\Model\Config\Structure">

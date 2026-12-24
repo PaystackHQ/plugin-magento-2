@@ -12,7 +12,36 @@ set -e
 # Prevent Git Bash (MSYS/MinGW) from converting Unix paths to Windows paths
 export MSYS_NO_PATHCONV=1
 
-source .env
+if [ ! -f ./.env ]; then
+    echo "ERROR: .env not found. Copy .env.example to .env and fill it in." >&2
+    exit 1
+fi
+
+# A line meant to set one of our names, so that a mistyped one is reported rather than skipped
+mentions_our_name="^[[:space:]]*(export[[:space:]]+)?(PAYSTACK_TEST_(PK|RK|WHSEC))([^[:upper:][:digit:]_]|$)"
+# The only accepted form, as the value is taken verbatim from between the quotes
+well_formed="^PAYSTACK_TEST_[[:upper:]]+='([^']*)'[[:space:]]*$"
+
+# Read rather than sourced: bash would print, or run, a line it cannot parse, key included
+while IFS= read -r line || [ -n "$line" ]; do
+    if [[ $line =~ $mentions_our_name ]]; then
+        name=${BASH_REMATCH[2]}
+        if ! [[ $line =~ $well_formed ]]; then
+            echo "ERROR: in .env, write $name='...' with no single quote inside the value and nothing else on the line" >&2
+            exit 1
+        fi
+        printf -v "$name" '%s' "${BASH_REMATCH[1]}"
+    fi
+done < ./.env
+
+for name in PAYSTACK_TEST_PK PAYSTACK_TEST_RK PAYSTACK_TEST_WHSEC; do
+    case "${!name}" in
+        ""|*your_*_here*)
+            echo "ERROR: set $name in .env" >&2
+            exit 1
+            ;;
+    esac
+done
 
 # Helper: run magento CLI as www-data to avoid root-owned file permission issues
 mage() {
@@ -65,7 +94,6 @@ echo "==> Configuring Paystack payment method..."
 mage config:set payment/pstk_paystack/active 1
 mage config:set payment/pstk_paystack/test_mode 1
 mage config:set payment/pstk_paystack/test_public_key "$PAYSTACK_TEST_PK"
-mage config:set payment/pstk_paystack/test_secret_key "$PAYSTACK_TEST_SK"
 mage config:set payment/pstk_paystack/integration_type inline
 
 echo ""
@@ -82,6 +110,22 @@ docker compose exec --user www-data magento php app/code/Pstk/Paystack/dev/seed-
 echo ""
 echo "==> Reindexing..."
 mage indexer:reindex
+
+# $1 is the config path, $2 the .env name holding its value
+save_credential() {
+    if ! mage config:set "$1" "${!2}"; then
+        mage cache:flush || true
+        echo "ERROR: $2 was not saved; see the message above. Any value saved earlier is still in use." >&2
+        echo "Fix it in .env, then run bash setup.sh again." >&2
+        exit 1
+    fi
+}
+
+# Saved last, so a refused value leaves a working store
+echo ""
+echo "==> Saving the webhook signing secret and restricted key..."
+save_credential payment/pstk_paystack/test_webhook_secret PAYSTACK_TEST_WHSEC
+save_credential payment/pstk_paystack/test_secret_key PAYSTACK_TEST_RK
 
 echo ""
 echo "==> Flushing cache..."

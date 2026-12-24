@@ -22,9 +22,10 @@
                     <label>Integration Type</label>
                     <source_model>Pstk\Paystack\Model\Config\Source\IntegrationType</source_model>
                 </field>
-                <field id="test_secret_key" translate="label" type="obscure" sortOrder="4" showInDefault="1" showInWebsite="1" showInStore="0">
-                    <label>Test Secret Key</label>
-                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                <field id="test_secret_key" translate="label comment" type="obscure" sortOrder="4" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>Test Restricted Key</label>
+                    <comment>Starts with rk_test_. Create it in your Paystack Dashboard: Developers &gt; API configuration &gt; Restricted API keys. Give it only Transactions read and Transactions write. A restricted key also needs the webhook signing secret below, or webhooks will be refused. A secret key (sk_) saved earlier keeps working, but cannot be entered again once it is replaced, cleared or set to Use Default. If you set an expiry date, replace the key before then or payments will stop.</comment>
+                    <backend_model>Pstk\Paystack\Model\Config\Backend\ApiKey</backend_model>
                 </field>
                 <field id="test_public_key" translate="label" type="text" sortOrder="5" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Test Public Key</label>
@@ -34,9 +35,10 @@
                     <comment>Starts with whsec_. Copy the test secret from your Paystack Dashboard: Developers &gt; API configuration &gt; Webhook signing secret. Once saved, only webhooks signed with it are accepted. It must belong to the same Paystack account as the key above.</comment>
                     <backend_model>Pstk\Paystack\Model\Config\Backend\WebhookSecret</backend_model>
                 </field>
-                <field id="live_secret_key" translate="label" type="obscure" sortOrder="7" showInDefault="1" showInWebsite="1" showInStore="0">
-                    <label>Live Secret Key</label>
-                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                <field id="live_secret_key" translate="label comment" type="obscure" sortOrder="7" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>Live Restricted Key</label>
+                    <comment>Starts with rk_live_. Create it in your Paystack Dashboard: Developers &gt; API configuration &gt; Restricted API keys. Give it only Transactions read and Transactions write. A restricted key also needs the webhook signing secret below, or webhooks will be refused. A secret key (sk_) saved earlier keeps working, but cannot be entered again once it is replaced, cleared or set to Use Default. If you set an expiry date, replace the key before then or payments will stop.</comment>
+                    <backend_model>Pstk\Paystack\Model\Config\Backend\ApiKey</backend_model>
                 </field>
                 <field id="live_public_key" translate="label" type="text" sortOrder="8" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Live Public Key</label>

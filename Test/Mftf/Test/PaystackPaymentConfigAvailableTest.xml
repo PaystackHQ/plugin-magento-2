@@ -29,5 +29,7 @@
         <amOnPage url="{{PaystackPaymentConfigPage.url}}" stepKey="goToPaymentConfig"/>
         <waitForPageLoad time="60" stepKey="waitForPaymentConfig"/>
         <see userInput="Paystack" stepKey="seePaystackSection"/>
+        <seeElementInDOM selector="{{PaystackPaymentConfigSection.testRestrictedKey}}" stepKey="seeTestRestrictedKey"/>
+        <seeElementInDOM selector="{{PaystackPaymentConfigSection.testWebhookSigningSecret}}" stepKey="seeTestSigningSecret"/>
     </test>
 </tests>

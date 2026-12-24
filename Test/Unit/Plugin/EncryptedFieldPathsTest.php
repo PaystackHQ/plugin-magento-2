@@ -9,6 +9,7 @@ use Magento\Config\Model\Config\Structure\Data;
 use Magento\Config\Model\Config\Structure\Element\FlyweightFactory;
 use Magento\Config\Model\Config\Structure\Element\Iterator\Tab;
 use PHPUnit\Framework\TestCase;
+use Pstk\Paystack\Model\Config\Backend\ApiKey;
 use Pstk\Paystack\Model\Config\Backend\WebhookSecret;
 use Pstk\Paystack\Plugin\EncryptedFieldPaths;
 
@@ -71,6 +72,16 @@ class EncryptedFieldPathsTest extends TestCase
             [self::CORE_PATH, self::OWN_PATH],
             $this->lookUp('backend_model', Encrypted::class, $core)
         );
+    }
+
+    public function testEncryptedLookupIncludesKeyFields(): void
+    {
+        $this->structure = $this->createStructure([
+            'test_secret_key' => ['id' => 'test_secret_key', 'backend_model' => ApiKey::class],
+            'test_webhook_secret' => ['id' => 'test_webhook_secret', 'backend_model' => WebhookSecret::class],
+        ]);
+
+        $this->assertSame([self::CORE_PATH, self::OWN_PATH], $this->lookUp('backend_model', Encrypted::class, []));
     }
 
     public function testLeadingBackslashIsTolerated(): void

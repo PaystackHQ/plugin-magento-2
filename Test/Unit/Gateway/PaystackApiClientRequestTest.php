@@ -1,0 +1,272 @@
+<?php
+
+namespace Pstk\Paystack\Test\Unit\Gateway;
+
+use Magento\Payment\Helper\Data as PaymentHelper;
+use Magento\Payment\Model\MethodInterface;
+use PHPUnit\Framework\TestCase;
+use Pstk\Paystack\Gateway\Exception\ApiException;
+use Pstk\Paystack\Gateway\HttpTransport;
+use Pstk\Paystack\Gateway\PaystackApiClient;
+use Pstk\Paystack\Test\Unit\Fixture\FakeCurl;
+use Pstk\Paystack\Test\Unit\Fixture\RestrictedKeys;
+
+require_once __DIR__ . '/../Fixture/FakeCurl.php';
+
+class PaystackApiClientRequestTest extends TestCase
+{
+    /** @var PaystackApiClient */
+    private $client;
+
+    /** @var PaymentHelper */
+    private $helper;
+
+    protected function setUp(): void
+    {
+        FakeCurl::reset();
+
+        $method = $this->createMock(MethodInterface::class);
+        $method->method('getConfigData')->willReturnCallback(function ($field) {
+            return ['test_mode' => true, 'test_secret_key' => RestrictedKeys::restricted()][$field] ?? null;
+        });
+        $this->helper = $this->createMock(PaymentHelper::class);
+        $this->helper->method('getMethodInstance')->willReturn($method);
+
+        $this->client = new PaystackApiClient($this->helper);
+    }
+
+    private function assertCommonOptions(array $options, string $url): void
+    {
+        $this->assertSame($url, $options[CURLOPT_URL]);
+        $this->assertTrue($options[CURLOPT_RETURNTRANSFER]);
+        $this->assertSame(
+            ['Authorization: Bearer ' . RestrictedKeys::restricted(), 'Content-Type: application/json'],
+            $options[CURLOPT_HTTPHEADER]
+        );
+        $this->assertSame(30, $options[CURLOPT_TIMEOUT]);
+    }
+
+    private function refused(callable $call): ApiException
+    {
+        try {
+            $call();
+        } catch (ApiException $e) {
+            $this->assertStringNotContainsString(RestrictedKeys::restricted(), $e->getMessage());
+            $this->assertNull($e->getPrevious());
+
+            return $e;
+        }
+        $this->fail('Expected an ApiException.');
+    }
+
+    public function testVerifySendsAGetWithoutABody(): void
+    {
+        FakeCurl::respond(200, '{"status":true,"data":{"reference":"a/b c"}}');
+
+        $response = $this->client->verifyTransaction('a/b c');
+
+        $this->assertSame('a/b c', $response->data->reference);
+        $this->assertCount(1, FakeCurl::$requests);
+        $options = FakeCurl::$requests[0];
+        $this->assertCommonOptions($options, 'https://api.paystack.co/transaction/verify/a%2Fb%20c');
+        $this->assertArrayNotHasKey(CURLOPT_POST, $options);
+        $this->assertArrayNotHasKey(CURLOPT_POSTFIELDS, $options);
+        $this->assertArrayNotHasKey(CURLOPT_CUSTOMREQUEST, $options);
+    }
+
+    public function testInitializeSendsAJsonPost(): void
+    {
+        FakeCurl::respond(200, '{"status":true,"data":{"authorization_url":"https://pay"}}');
+
+        $response = $this->client->initializeTransaction(['amount' => 100, 'email' => 'a@b.co']);
+
+        $this->assertSame('https://pay', $response->data->authorization_url);
+        $options = FakeCurl::$requests[0];
+        $this->assertCommonOptions($options, 'https://api.paystack.co/transaction/initialize');
+        $this->assertTrue($options[CURLOPT_POST]);
+        $this->assertSame('{"amount":100,"email":"a@b.co"}', $options[CURLOPT_POSTFIELDS]);
+    }
+
+    public function testEmptyParamsAreStillPosted(): void
+    {
+        FakeCurl::respond(200, '{"status":true}');
+
+        $this->client->initializeTransaction([]);
+
+        $this->assertTrue(FakeCurl::$requests[0][CURLOPT_POST]);
+        $this->assertSame('[]', FakeCurl::$requests[0][CURLOPT_POSTFIELDS]);
+    }
+
+    public function testResponseWithoutAStatusFieldIsReturned(): void
+    {
+        FakeCurl::respond(200, '{"data":1}');
+
+        $this->assertSame(1, $this->client->verifyTransaction('ref')->data);
+    }
+
+    /**
+     * @return array<string, array{0: int}>
+     */
+    public static function transportStatusProvider(): array
+    {
+        return ['no response' => [0], 'timed out after headers' => [200]];
+    }
+
+    /**
+     * @dataProvider transportStatusProvider
+     */
+    public function testTransportFailureReportsTheCurlError(int $status): void
+    {
+        FakeCurl::fail('Operation timed out', $status);
+
+        $e = $this->refused(function () {
+            $this->client->verifyTransaction('ref');
+        });
+
+        $this->assertSame('Paystack API request failed: Operation timed out', $e->getMessage());
+        $this->assertSame(0, $e->getCode());
+    }
+
+    /**
+     * @return array<string, array{0: int, 1: string}>
+     */
+    public static function unreadableBodyProvider(): array
+    {
+        return [
+            'empty' => [502, ''],
+            'html' => [200, '<html></html>'],
+            'truncated' => [200, '{"status":'],
+            'null' => [500, 'null'],
+            'empty array' => [200, '[]'],
+        ];
+    }
+
+    /**
+     * @dataProvider unreadableBodyProvider
+     */
+    public function testUnreadableBodyIsAnInvalidResponse(int $status, string $body): void
+    {
+        FakeCurl::respond($status, $body);
+
+        $e = $this->refused(function () {
+            $this->client->verifyTransaction('ref');
+        });
+
+        $this->assertSame('Invalid JSON response from Paystack API', $e->getMessage());
+        $this->assertSame($status, $e->getCode());
+    }
+
+    /**
+     * @return array<string, array{0: int, 1: string, 2: string}>
+     */
+    public static function gatewayErrorProvider(): array
+    {
+        return [
+            'gateway message' => [401, '{"status":false,"message":"Invalid key"}', 'Invalid key'],
+            'no message' => [500, '{"status":false}', 'Paystack API request failed'],
+            'error status with true flag' => [400, '{"status":true,"message":"Bad"}', 'Bad'],
+            'false flag on 200' => [200, '{"status":false,"message":"Declined"}', 'Declined'],
+        ];
+    }
+
+    /**
+     * @dataProvider gatewayErrorProvider
+     */
+    public function testGatewayErrorCarriesItsMessageAndStatus(int $status, string $body, string $message): void
+    {
+        FakeCurl::respond($status, $body);
+
+        $e = $this->refused(function () {
+            $this->client->initializeTransaction(['amount' => 100]);
+        });
+
+        $this->assertSame($message, $e->getMessage());
+        $this->assertSame($status, $e->getCode());
+    }
+
+    public function testAnInjectedTransportCarriesTheRequest(): void
+    {
+        $transport = $this->createMock(HttpTransport::class);
+        $transport->expects($this->once())->method('send')
+            ->with('POST', '/transaction/initialize', RestrictedKeys::restricted(), '{"amount":100}', 30)
+            ->willReturn(['status' => 200, 'body' => '{"status":true,"data":2}', 'error' => null, 'errno' => 0]);
+
+        $client = new PaystackApiClient($this->helper, null, $transport);
+
+        $this->assertSame(2, $client->initializeTransaction(['amount' => 100])->data);
+        $this->assertSame([], FakeCurl::$requests);
+    }
+
+    public function testVerifyAfterInitializeCarriesNothingOfThePost(): void
+    {
+        FakeCurl::respond(200, '{"status":true}');
+        FakeCurl::respond(200, '{"status":true}');
+
+        $this->client->initializeTransaction(['amount' => 100]);
+        $this->client->verifyTransaction('ref');
+
+        $this->assertSame(1, FakeCurl::$handles);
+        $options = FakeCurl::$requests[1];
+        $this->assertCommonOptions($options, 'https://api.paystack.co/transaction/verify/ref');
+        $this->assertArrayNotHasKey(CURLOPT_POST, $options);
+        $this->assertArrayNotHasKey(CURLOPT_POSTFIELDS, $options);
+        $this->assertArrayNotHasKey(CURLOPT_FRESH_CONNECT, $options);
+    }
+
+    public function testUnencodablePayloadIsPostedEmptyAndTheRefusalReported(): void
+    {
+        FakeCurl::respond(400, '{"status":false,"message":"Invalid request"}');
+
+        $e = $this->refused(function () {
+            $this->client->initializeTransaction(['name' => "\xB1\x31"]);
+        });
+
+        $this->assertSame('Invalid request', $e->getMessage());
+        $this->assertTrue(FakeCurl::$requests[0][CURLOPT_POST]);
+        $this->assertSame('', FakeCurl::$requests[0][CURLOPT_POSTFIELDS]);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function dotSegmentProvider(): array
+    {
+        return ['current' => ['.'], 'parent' => ['..']];
+    }
+
+    /**
+     * @dataProvider dotSegmentProvider
+     */
+    public function testDotSegmentReferenceIsRefusedBeforeAnyRequest(string $reference): void
+    {
+        $e = $this->refused(function () use ($reference) {
+            $this->client->verifyTransaction($reference);
+        });
+
+        $this->assertSame('Invalid transaction reference', $e->getMessage());
+        $this->assertSame([], FakeCurl::$requests);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function dottedReferenceProvider(): array
+    {
+        return ['three dots' => ['...'], 'inner dots' => ['a..b'], 'leading dot' => ['.a'], 'path' => ['../a']];
+    }
+
+    /**
+     * @dataProvider dottedReferenceProvider
+     */
+    public function testOtherReferencesWithDotsAreStillVerified(string $reference): void
+    {
+        FakeCurl::respond(200, '{"status":true}');
+
+        $this->client->verifyTransaction($reference);
+
+        $this->assertSame(
+            'https://api.paystack.co/transaction/verify/' . rawurlencode($reference),
+            FakeCurl::$requests[0][CURLOPT_URL]
+        );
+    }
+}

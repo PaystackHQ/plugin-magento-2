@@ -19,7 +19,7 @@ class WebhookSigning
 
     public static function secretKey(): string
     {
-        return 'sk_' . 'test_' . str_repeat('cd34', 8);
+        return RestrictedKeys::secret();
     }
 
     public static function signedHeader(string $body, string $secret, int $timestamp, string $keyId): string
