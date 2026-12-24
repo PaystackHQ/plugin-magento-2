@@ -5,6 +5,76 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 The entries below cover every release since the last tag, **v3.0.10**.
 
+## [3.2.0] - Unreleased
+
+Stores can now use a Paystack restricted key and a webhook signing secret
+instead of a secret key, and the public key is no longer needed. Inline
+payments are now started by the store's server instead of the browser.
+
+**Upgrading:** upgrade the module, create a restricted key with only
+Transactions read and write, copy the webhook signing secret, save both, make
+a test payment, and only then delete the old secret key. A saved `sk_` key
+keeps working until you replace it. Stores in production mode must redeploy
+static content.
+
+### Added
+- **Restricted keys (`rk_`).** A new key is checked with Paystack before it is
+  saved: it must match the field's mode, have Transactions read and write, and
+  hold none of the sensitive permissions checked, such as Transfers. If the
+  key is refused or cannot be checked, the saved key is kept.
+- **Webhook signing secret (`whsec_`), one per mode, stored encrypted.** Once
+  saved, only a valid `Paystack-Signature` header is accepted, with a 300
+  second tolerance. The older header is no longer accepted for that mode.
+- **Notices in the Paystack settings** for a missing or invalid signing
+  secret, a key that cannot be read, a saved `sk_` key, and a saved public
+  key. Saving the payment settings also checks the saved restricted key again.
+- `POST /paystack/payment/initialize`, used by the inline checkout.
+- A clear log entry naming the missing permission when Paystack refuses a
+  request. Customers only see a general message.
+
+### Changed
+- **Inline payments are created on the server.** The browser no longer needs
+  the public key and no longer chooses the amount, currency or reference.
+  References are now `<order number>-<16 characters>`.
+- **Closing the popup asks Paystack before cancelling the order.** If the
+  payment may still complete, or Paystack does not answer, the order is kept
+  with a comment and the customer gets the cart back.
+- **An inline payment is refused if Paystack would charge another currency or
+  amount than the order.** This can happen on accounts in Kenya and Nigeria
+  when the order currency is not one the account accepts.
+- **New `sk_` keys are no longer accepted.** Once a saved one is replaced or
+  cleared, it cannot be entered again on this version.
+- Webhooks that arrive while Paystack refuses the store's key now get `503`,
+  so Paystack sends them again.
+- The customer's phone number is added to the transaction's custom fields.
+- The usage tracker is called only by the webhook, and only while a public key
+  is still saved. The browser no longer calls it.
+- For developers: payments are now checked against the order's own store with
+  `PaystackApiClient::isOrderInTestMode()`. A plugin on `isTestMode()` still
+  decides which key is used, but no longer which mode a payment must have.
+- The public key fields are hidden. A saved value is still given to checkouts
+  that replace the module's own (`public_key`, deprecated).
+
+### Fixed
+- **Capitec Pay customers no longer see "could not confirm" after paying.**
+  The popup returns no reference for it, so the server's is used.
+- Test mode is now read from the order's own store view.
+- **Customers are not sent to pay if Paystack refuses to let the store's key
+  look up the payment**, as such a payment could not be confirmed.
+- The order failure page now shows why a payment failed.
+- The Webhook URL in the settings is now the address of the website being
+  edited.
+
+### Known limitations
+- A Scan to Pay code that has been shown looks the same to the store as a
+  popup that was never used. If the customer closes the popup and then pays
+  the code, the order is already cancelled and the payment is recorded on it.
+- The Redirect flow does not check for a changed currency before the customer
+  pays.
+- Permissions this version does not check: see the User Guide.
+- After going back to 3.1.1, save a secret key again. That version cannot
+  confirm webhooks with a restricted key.
+
 ## [3.1.1] - 2026-09-29
 
 Inline (popup) payments that the customer retried after closing the Paystack
