@@ -89,6 +89,18 @@ class Setup extends AbstractPaystackStandard {
 
         //var_dump($tranx); die();
 
+        // A customer must not be sent to pay when the key could not confirm the payment.
+        try {
+            $this->paystackClient->lookUpTransaction($order->getIncrementId());
+        } catch (\Throwable $e) {
+            if ($e instanceof \Pstk\Paystack\Gateway\Exception\ApiException && $e->isKeyRefused()) {
+                throw $e;
+            }
+            $this->logger->warning('Paystack setup: could not check the new transaction', [
+                'error' => $e->getMessage(),
+            ]);
+        }
+
         $redirectFactory = $this->resultRedirectFactory->create();
         $redirectFactory->setUrl($tranx->data->authorization_url);
 

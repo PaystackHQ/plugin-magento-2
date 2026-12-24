@@ -25,6 +25,7 @@ namespace Pstk\Paystack\Controller\Payment;
 use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\Controller\ResultFactory;
 use Magento\Sales\Model\Order;
+use Pstk\Paystack\Gateway\Exception\ApiException;
 
 /**
  * Starts the inline (popup) payment for the order this session just placed.
@@ -254,17 +255,22 @@ class Initialize extends AbstractInlinePayment implements HttpPostActionInterfac
 
     /**
      * Paystack can convert the currency on initialize, and the resulting payment would never
-     * settle this order. A failed look-up lets the payment continue, as settlement checks again.
+     * settle this order. A failed look-up lets the payment continue, as settlement checks again,
+     * unless Paystack refused the key: then nothing could confirm the payment.
      *
      * @param Order $order
      * @param string $reference
      * @return bool
+     * @throws ApiException When the key is refused
      */
     private function isChargedDifferently(Order $order, string $reference): bool
     {
         try {
             $response = $this->paystackClient->lookUpTransaction($reference);
         } catch (\Throwable $e) {
+            if ($e instanceof ApiException && $e->isKeyRefused()) {
+                throw $e;
+            }
             $this->logger->warning('Paystack initialize: could not check the new transaction', [
                 'order' => $order->getIncrementId(),
                 'error' => $e->getMessage(),

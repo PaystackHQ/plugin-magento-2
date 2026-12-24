@@ -1362,6 +1362,57 @@ class InitializeTest extends TestCase
         $this->assertSame('ready', $this->answer()['outcome']);
     }
 
+    /**
+     * @return array<string, array{0: int, 1: string}>
+     */
+    public static function refusedKeyLookUpProvider(): array
+    {
+        return [
+            'unauthorised' => [401, 'Invalid key'],
+            'missing permission' => [403, 'Paystack refused this request: the restricted key is not allowed'],
+            'another 403' => [403, 'Not allowed for this business'],
+        ];
+    }
+
+    /**
+     * @dataProvider refusedKeyLookUpProvider
+     */
+    public function testAKeyThatCannotConfirmThePaymentOffersNone(int $status, string $message): void
+    {
+        $this->created = new ApiException($message, $status);
+
+        $answer = $this->answer();
+
+        $this->assertOutcomeWithMessage('restart', $answer);
+        $this->assertSame(['outcome', 'message'], array_keys($answer));
+        $this->assertCount(1, $this->sent, 'The transaction was created first');
+        $this->assertSame([], $this->saved);
+        $this->assertSame([], $this->additional);
+        $this->assertSame(
+            [['error', 'Paystack initialize failed', ['order' => '000000007', 'error' => $message]]],
+            $this->logged
+        );
+    }
+
+    /**
+     * @return array<string, array{0: int}>
+     */
+    public static function passingLookUpFailureProvider(): array
+    {
+        return ['timed out' => [0], 'rate limited' => [429], 'server error' => [500]];
+    }
+
+    /**
+     * @dataProvider passingLookUpFailureProvider
+     */
+    public function testAPassingLookUpFailureStillOffersThePayment(int $status): void
+    {
+        $this->created = new ApiException('try later', $status);
+
+        $this->assertSame('ready', $this->answer()['outcome']);
+        $this->assertCount(1, $this->saved);
+    }
+
     public function testAnOrderPaidDuringTheCallsIsNotOfferedAgain(): void
     {
         $this->onInitialize = function (array $params) {
