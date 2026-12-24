@@ -13,6 +13,7 @@ use Pstk\Paystack\Model\PaymentSettlement;
 use Pstk\Paystack\Model\WebhookOrderResolver;
 use Pstk\Paystack\Model\Ui\ConfigProvider;
 use Pstk\Paystack\Test\Unit\Fixture\ClientWithStoreModes;
+use Pstk\Paystack\Test\Unit\Fixture\FailsAtPaystack;
 use Pstk\Paystack\Test\Unit\Fixture\WebhookSigning;
 use Magento\Framework\Api\SearchCriteriaBuilder;
 use Magento\Framework\Api\SearchCriteriaInterface;
@@ -36,6 +37,7 @@ use Psr\Log\LoggerInterface;
 class WebhookTest extends TestCase
 {
     use ClientWithStoreModes;
+    use FailsAtPaystack;
 
     private const VERIFIED = ['valid' => true, 'scheme' => 'secret_key', 'reason' => null];
 
@@ -2205,5 +2207,38 @@ class WebhookTest extends TestCase
         $this->rawResult->expects($this->once())->method('setHttpResponseCode')->with(200);
 
         $this->controller->execute();
+    }
+
+    private function executeWithRealClient(PaystackApiClient $client, string $signingSecret): void
+    {
+        $body = json_encode(['event' => 'charge.success', 'data' => ['status' => 'success', 'reference' => 'ORDER_1']]);
+        $this->request->method('getContent')->willReturn($body);
+        $this->stubSignatureHeaders(WebhookSigning::signedHeader($body, $signingSecret, time(), 'kid'), false);
+        $this->recordLines($this->logger);
+
+        $this->controllerArgs[12] = $client;
+        (new Webhook(...$this->controllerArgs))->execute();
+    }
+
+    /**
+     * @dataProvider paystackFailureProvider
+     */
+    public function testAPaystackFailureLogsNoCredential(array $response): void
+    {
+        $this->rawResult->expects($this->once())->method('setHttpResponseCode')->with(503);
+        $this->rawResult->expects($this->once())->method('setContents')->with('unverified');
+
+        $this->executeWithRealClient($this->failingClient($response), WebhookSigning::secret());
+
+        $this->assertNoCredentialIn($this->lines);
+    }
+
+    public function testARefusedSignatureLogsNoCredential(): void
+    {
+        $this->rawResult->expects($this->once())->method('setHttpResponseCode')->with(401);
+
+        $this->executeWithRealClient($this->failingClient([], false), WebhookSigning::otherSecret());
+
+        $this->assertNoCredentialIn($this->lines);
     }
 }

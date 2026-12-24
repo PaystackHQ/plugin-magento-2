@@ -4,6 +4,7 @@ namespace Pstk\Paystack\Test\Unit\Controller\Payment;
 
 use PHPUnit\Framework\TestCase;
 use Pstk\Paystack\Test\Unit\Fixture\ClientWithStoreModes;
+use Pstk\Paystack\Test\Unit\Fixture\FailsAtPaystack;
 use Pstk\Paystack\Test\Unit\Fixture\StubsFailurePageSession;
 use PHPUnit\Framework\MockObject\MockObject;
 use Pstk\Paystack\Controller\Payment\Recreate;
@@ -29,6 +30,7 @@ use Psr\Log\LoggerInterface;
 class RecreateTest extends TestCase
 {
     use ClientWithStoreModes;
+    use FailsAtPaystack;
     use StubsFailurePageSession;
 
     /** @var MockObject|CheckoutSession */
@@ -1366,6 +1368,23 @@ class RecreateTest extends TestCase
             \Magento\Framework\App\Action\HttpPostActionInterface::class,
             $this->createController()
         );
+    }
+
+    /**
+     * @dataProvider paystackFailureProvider
+     */
+    public function testAPaystackFailureLogsNoCredentialAndKeepsTheOrder(array $response): void
+    {
+        $controller = $this->createController($this->failingClient($response));
+        $this->recordLines($this->logger);
+        $order = $this->primeOrder();
+        $this->expectKept($order);
+        $notices = $this->collectNotices();
+
+        $controller->execute();
+
+        $this->assertNoCredentialIn($this->lines);
+        $this->assertSame([self::KEPT_NOTICE], $notices->getArrayCopy());
     }
 }
 

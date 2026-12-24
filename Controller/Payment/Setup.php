@@ -24,6 +24,8 @@ namespace Pstk\Paystack\Controller\Payment;
 
 class Setup extends AbstractPaystackStandard {
 
+    private const START_FAILED_COMMENT = "Paystack: the payment could not be started. See the store's log.";
+
     /**
      * Execute view action
      *
@@ -41,15 +43,18 @@ class Setup extends AbstractPaystackStandard {
                 // The exception message is built from curl_error() and Paystack's raw
                 // response body (see Gateway/PaystackApiClient::request()), so it can
                 // carry internal hostnames, TLS/proxy detail, or gateway-side state —
-                // the same leak D5 closed on Callback.php. Detail stays in the
-                // (admin-only) order history; the customer gets a fixed, safe string.
+                // the same leak D5 closed on Callback.php. Detail stays in the log and,
+                // unless Paystack refused the key (a fault in the store's settings, not
+                // in this order), the (admin-only) order history; the customer gets a
+                // fixed, safe string.
                 // Context array, not string concatenation, so an embedded newline in
                 // the gateway/curl text can't forge additional log lines.
-                $this->logger->error('Paystack setup API error', [
-                    'error' => $e->getMessage(),
-                    'exception' => $e,
-                ]);
-                $order->addStatusToHistory($order->getStatus(), $e->getMessage());
+                // Never the exception itself: its trace can hold the request's data.
+                $this->logger->error('Paystack setup API error', ['error' => $e->getMessage()]);
+                $order->addStatusToHistory(
+                    $order->getStatus(),
+                    $e->isKeyRefused() ? self::START_FAILED_COMMENT : $e->getMessage()
+                );
                 $this->orderRepository->save($order);
                 $message = self::START_FAILED_MESSAGE;
             } catch (\Throwable $e) {
@@ -57,10 +62,7 @@ class Setup extends AbstractPaystackStandard {
                 // processAuthorization() can throw (a missing store URL, a malformed
                 // Paystack response, a save failure) — D5's Callback.php fix added
                 // this same bare-Throwable catch for the identical reason.
-                $this->logger->error('Paystack setup failed', [
-                    'error' => $e->getMessage(),
-                    'exception' => $e,
-                ]);
+                $this->logger->error('Paystack setup failed', ['error' => $e->getMessage()]);
                 $message = self::START_FAILED_MESSAGE;
             }
         }

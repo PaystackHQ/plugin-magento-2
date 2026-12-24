@@ -4,6 +4,7 @@ namespace Pstk\Paystack\Test\Unit\Model;
 
 use PHPUnit\Framework\TestCase;
 use Pstk\Paystack\Test\Unit\Fixture\ClientWithStoreModes;
+use Pstk\Paystack\Test\Unit\Fixture\FailsAtPaystack;
 use PHPUnit\Framework\MockObject\MockObject;
 use Pstk\Paystack\Model\PaymentManagement;
 use Pstk\Paystack\Gateway\PaystackApiClient;
@@ -26,6 +27,7 @@ use Psr\Log\LoggerInterface;
 class PaymentManagementTest extends TestCase
 {
     use ClientWithStoreModes;
+    use FailsAtPaystack;
 
     /** @var PaymentManagement */
     private $paymentManagement;
@@ -704,5 +706,33 @@ class PaymentManagementTest extends TestCase
         $this->assertFalse($result['status']);
         $this->assertSame('quote_mismatch', $result['reason']);
         $this->assertTrue($result['final']);
+    }
+
+    /**
+     * @dataProvider paystackFailureProvider
+     */
+    public function testAPaystackFailureLogsNoCredentialAndGivesTheGenericAnswer(array $response): void
+    {
+        $this->recordLines($this->logger);
+        $validator = new TransactionValidator($this->createMock(LoggerInterface::class));
+        $paymentManagement = new PaymentManagement(
+            $this->failingClient($response),
+            $this->eventManager,
+            $this->orderInterface,
+            $this->checkoutSession,
+            $this->logger,
+            $validator,
+            $this->createMock(PaymentSettlement::class)
+        );
+
+        $result = json_decode($paymentManagement->verifyPayment('PSK_abc123_-~-_42'), true);
+
+        $this->assertNoCredentialIn($this->lines);
+        $this->assertSame([
+            'status' => false,
+            'reason' => 'error',
+            'final' => $validator->isTerminalForCustomer('error'),
+            'message' => $validator->customerMessage('error'),
+        ], $result);
     }
 }

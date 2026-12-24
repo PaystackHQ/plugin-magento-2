@@ -5,6 +5,7 @@ namespace Pstk\Paystack\Gateway;
 use Magento\Payment\Helper\Data as PaymentHelper;
 use Magento\Sales\Api\Data\OrderInterface;
 use Pstk\Paystack\Gateway\Exception\ApiException;
+use Pstk\Paystack\Gateway\RestrictedKey\PermissionChecker;
 use Pstk\Paystack\Model\Payment\Paystack as PaystackModel;
 
 class PaystackApiClient
@@ -252,6 +253,16 @@ class PaystackApiClient
         if ($statusCode >= 400 || (isset($body->status) && !$body->status)) {
             $message = $body->message ?? 'Paystack API request failed';
             $paystackCode = $body->code ?? null;
+            if ($statusCode === 403 && $message === PermissionChecker::SCOPE_DENIED_MESSAGE) {
+                $permission = 'the permission this request needs';
+                if (strpos($endpoint, '/transaction/') === 0) {
+                    $permission = 'the ' . ($method === 'GET' ? 'Transactions read' : 'Transactions write')
+                        . ' permission';
+                }
+                $message = 'Paystack refused this request: the restricted key is not allowed to make it. '
+                    . "Give the key $permission in your Paystack Dashboard: Developers > API configuration > "
+                    . 'Restricted API keys.';
+            }
             throw new ApiException($message, $statusCode, null, is_string($paystackCode) ? $paystackCode : null);
         }
 

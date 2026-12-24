@@ -27,7 +27,7 @@ class PermissionChecker
     private const BUDGET_SECONDS = 15;
     private const CURL_TIMED_OUT = 28;
 
-    private const SCOPE_DENIED_MESSAGE = 'This restricted key is not permitted to perform this action';
+    public const SCOPE_DENIED_MESSAGE = 'This restricted key is not permitted to perform this action';
     private const WRITE_PRESENT_MESSAGE = 'Sorry, this feature is no longer available.';
 
     private const REQUIRED = 'required';

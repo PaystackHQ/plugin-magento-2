@@ -23,6 +23,7 @@ use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Pstk\Paystack\Test\Unit\Fixture\ClientWithStoreModes;
+use Pstk\Paystack\Test\Unit\Fixture\FailsAtPaystack;
 use Psr\Log\LoggerInterface;
 use Pstk\Paystack\Controller\Payment\Initialize;
 use Pstk\Paystack\Gateway\Exception\ApiException;
@@ -36,6 +37,7 @@ use Pstk\Paystack\Model\WebhookOrderResolver;
 class InitializeTest extends TestCase
 {
     use ClientWithStoreModes;
+    use FailsAtPaystack;
 
     private const ACCESS_CODE = 'ac_do_not_log_me';
 
@@ -1410,6 +1412,30 @@ class InitializeTest extends TestCase
 
         $this->assertOutcomeWithMessage('stop', $this->answer());
         $this->assertSame([], $this->saved);
+    }
+
+    /**
+     * @dataProvider paystackFailureProvider
+     */
+    public function testAPaystackFailureLogsNoCredentialAndShowsTheGenericMessage(array $response): void
+    {
+        $this->realClient = $this->failingClient($response);
+        $restart = [
+            'outcome' => 'restart',
+            'message' => 'We could not start your Paystack payment. Please try again or contact support if '
+                . 'the problem continues.',
+        ];
+
+        // A first start fails on the POST, a repeated one on the look-up before it.
+        foreach ([false, true] as $isRepeat) {
+            $this->logged = [];
+            if ($isRepeat) {
+                $this->startedBefore();
+            }
+
+            $this->assertSame($restart, $this->answer());
+            $this->assertNoCredentialIn($this->logged);
+        }
     }
 }
 

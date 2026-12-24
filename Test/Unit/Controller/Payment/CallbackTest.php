@@ -4,6 +4,7 @@ namespace Pstk\Paystack\Test\Unit\Controller\Payment;
 
 use PHPUnit\Framework\TestCase;
 use Pstk\Paystack\Test\Unit\Fixture\ClientWithStoreModes;
+use Pstk\Paystack\Test\Unit\Fixture\FailsAtPaystack;
 use Pstk\Paystack\Test\Unit\Fixture\StubsFailurePageSession;
 use PHPUnit\Framework\MockObject\MockObject;
 use Pstk\Paystack\Controller\Payment\Callback;
@@ -35,6 +36,7 @@ use Psr\Log\LoggerInterface;
 class CallbackTest extends TestCase
 {
     use ClientWithStoreModes;
+    use FailsAtPaystack;
     use StubsFailurePageSession;
 
     /** @var Callback */
@@ -754,5 +756,24 @@ class CallbackTest extends TestCase
             ->with('paystack_payment_verify_after', ['paystack_order' => $order]);
 
         $controller->execute();
+    }
+
+    /**
+     * @dataProvider paystackFailureProvider
+     */
+    public function testAPaystackFailureLogsNoCredentialAndShowsTheGenericMessage(array $response): void
+    {
+        $controller = $this->createController($this->failingClient($response));
+        $this->recordLines($this->logger);
+        $this->request->method('get')->willReturn('000000001_suffix');
+
+        $controller->execute();
+
+        $this->assertNoCredentialIn($this->lines);
+        $this->assertSame(
+            ['We could not confirm your payment. If you believe you were charged, please contact support '
+                . 'before trying again.'],
+            $this->failureWrites
+        );
     }
 }

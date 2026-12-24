@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Pstk\Paystack\Gateway\Exception\ApiException;
 use Pstk\Paystack\Gateway\HttpTransport;
 use Pstk\Paystack\Gateway\PaystackApiClient;
+use Pstk\Paystack\Gateway\RestrictedKey\PermissionChecker;
 use Pstk\Paystack\Test\Unit\Fixture\FakeCurl;
 use Pstk\Paystack\Test\Unit\Fixture\RestrictedKeys;
 
@@ -366,5 +367,91 @@ class PaystackApiClientRequestTest extends TestCase
     public function testOnlyUnauthorisedAndForbiddenMeanARefusedKey(int $status, bool $isRefused): void
     {
         $this->assertSame($isRefused, (new ApiException('refused', $status))->isKeyRefused());
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: array, 2: string}>
+     */
+    public static function scopedCallProvider(): array
+    {
+        return [
+            'verify' => ['verifyTransaction', ['ref'], 'Transactions read'],
+            'look-up' => ['lookUpTransaction', ['ref'], 'Transactions read'],
+            'initialize' => ['initializeTransaction', [['amount' => 100]], 'Transactions write'],
+        ];
+    }
+
+    /**
+     * @dataProvider scopedCallProvider
+     */
+    public function testAScopeRefusalNamesTheMissingPermission(string $call, array $args, string $permission): void
+    {
+        FakeCurl::respond(403, json_encode([
+            'status' => false,
+            'message' => PermissionChecker::SCOPE_DENIED_MESSAGE,
+            'code' => 'a_code',
+        ]));
+
+        $e = $this->refused(function () use ($call, $args) {
+            $this->client->$call(...$args);
+        });
+
+        $this->assertSame(
+            "Paystack refused this request: the restricted key is not allowed to make it. Give the key the "
+                . "$permission permission in your Paystack Dashboard: Developers > API configuration > "
+                . 'Restricted API keys.',
+            $e->getMessage()
+        );
+        $this->assertSame(403, $e->getCode());
+        $this->assertSame('a_code', $e->getPaystackCode());
+    }
+
+    /**
+     * @return array<string, array{0: int, 1: string}>
+     */
+    public static function notAScopeRefusalProvider(): array
+    {
+        return [
+            'another 403' => [403, 'Not allowed for this business'],
+            'almost the same words' => [403, PermissionChecker::SCOPE_DENIED_MESSAGE . '.'],
+            'same words, other status' => [401, PermissionChecker::SCOPE_DENIED_MESSAGE],
+            'same words, 200' => [200, PermissionChecker::SCOPE_DENIED_MESSAGE],
+        ];
+    }
+
+    /**
+     * @dataProvider notAScopeRefusalProvider
+     */
+    public function testAnythingElseKeepsPaystacksMessage(int $status, string $message): void
+    {
+        FakeCurl::respond($status, json_encode(['status' => false, 'message' => $message]));
+
+        $e = $this->refused(function () {
+            $this->client->verifyTransaction('ref');
+        });
+
+        $this->assertSame($message, $e->getMessage());
+        $this->assertSame($status, $e->getCode());
+    }
+
+    public function testAScopeRefusalOutsideTransactionsNamesNoPermission(): void
+    {
+        FakeCurl::respond(403, json_encode([
+            'status' => false,
+            'message' => PermissionChecker::SCOPE_DENIED_MESSAGE,
+        ]));
+        // Both public calls are under /transaction, so only a later one could take this path.
+        $request = new \ReflectionMethod(PaystackApiClient::class, 'request');
+
+        $e = $this->refused(function () use ($request) {
+            $request->invoke($this->client, 'GET', '/refund');
+        });
+
+        $this->assertSame(
+            'Paystack refused this request: the restricted key is not allowed to make it. Give the key the '
+                . 'permission this request needs in your Paystack Dashboard: Developers > API configuration > '
+                . 'Restricted API keys.',
+            $e->getMessage()
+        );
     }
 }
