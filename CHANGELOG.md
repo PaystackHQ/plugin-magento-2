@@ -52,6 +52,9 @@ static content.
 - For developers: payments are now checked against the order's own store with
   `PaystackApiClient::isOrderInTestMode()`. A plugin on `isTestMode()` still
   decides which key is used, but no longer which mode a payment must have.
+- For developers: `PaystackApiClient::validateWebhookSignature()` is
+  deprecated. It checks only the older header and returns false once a signing
+  secret is saved. Use `verifyWebhookSignature()`.
 - The public key fields are hidden. A saved value is still given to checkouts
   that replace the module's own (`public_key`, deprecated).
 
