@@ -177,4 +177,33 @@ class KeyFormatTest extends TestCase
         $this->assertFalse(KeyFormat::isPublicKey(RestrictedKeys::restricted()));
         $this->assertFalse(KeyFormat::isPublicKey('x' . RestrictedKeys::publicKey()));
     }
+
+    /**
+     * @return array<string, array{0: string, 1: bool}>
+     */
+    public static function publicKeyShapeProvider(): array
+    {
+        $key = RestrictedKeys::publicKey();
+
+        return [
+            'test key' => [$key, true],
+            'live key' => [RestrictedKeys::publicKey('live'), true],
+            'no mode' => ['pk_' . str_repeat('a', 32), false],
+            'prefix only' => ['pk_' . 'test_', false],
+            'text before' => ["x$key", false],
+            'space before' => [" $key", false],
+            'trailing newline' => ["$key\n", false],
+            'two keys' => ["$key $key", false],
+            'punctuation' => ["$key-", false],
+            'restricted key' => [RestrictedKeys::restricted(), false],
+        ];
+    }
+
+    /**
+     * @dataProvider publicKeyShapeProvider
+     */
+    public function testPublicKeyShapeCoversTheWholeValue(string $value, bool $expected): void
+    {
+        $this->assertSame($expected, KeyFormat::isPublicKeyShape($value));
+    }
 }

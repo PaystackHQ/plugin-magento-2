@@ -54,6 +54,8 @@ class SensitiveParameterTest extends TestCase
             'isRestrictedKey:value',
             'mode:value',
             'isPublicKey:value',
+            'isPublicKeyShape:value',
+            'containsSecret:value',
             'isWebhookSecret:value',
             'isSecretKey:value',
         ],

@@ -27,7 +27,9 @@
                     <comment>Starts with rk_test_. Create it in your Paystack Dashboard: Developers &gt; API configuration &gt; Restricted API keys. Give it only Transactions read and Transactions write. A restricted key also needs the webhook signing secret below, or webhooks will be refused. A secret key (sk_) saved earlier keeps working, but cannot be entered again once it is replaced, cleared or set to Use Default. If you set an expiry date, replace the key before then or payments will stop.</comment>
                     <backend_model>Pstk\Paystack\Model\Config\Backend\ApiKey</backend_model>
                 </field>
-                <field id="test_public_key" translate="label" type="text" sortOrder="5" showInDefault="1" showInWebsite="1" showInStore="1">
+                <!-- Hidden in every scope because checkout does not need a public key; declared so that
+                     config:set scripts that pass one keep working. -->
+                <field id="test_public_key" translate="label" type="text" sortOrder="5" showInDefault="0" showInWebsite="0" showInStore="0">
                     <label>Test Public Key</label>
                 </field>
                 <field id="test_webhook_secret" translate="label comment" type="obscure" sortOrder="6" showInDefault="1" showInWebsite="1" showInStore="0">
@@ -40,7 +42,8 @@
                     <comment>Starts with rk_live_. Create it in your Paystack Dashboard: Developers &gt; API configuration &gt; Restricted API keys. Give it only Transactions read and Transactions write. A restricted key also needs the webhook signing secret below, or webhooks will be refused. A secret key (sk_) saved earlier keeps working, but cannot be entered again once it is replaced, cleared or set to Use Default. If you set an expiry date, replace the key before then or payments will stop.</comment>
                     <backend_model>Pstk\Paystack\Model\Config\Backend\ApiKey</backend_model>
                 </field>
-                <field id="live_public_key" translate="label" type="text" sortOrder="8" showInDefault="1" showInWebsite="1" showInStore="1">
+                <!-- Hidden but declared, like the test public key. -->
+                <field id="live_public_key" translate="label" type="text" sortOrder="8" showInDefault="0" showInWebsite="0" showInStore="0">
                     <label>Live Public Key</label>
                 </field>
                 <field id="live_webhook_secret" translate="label comment" type="obscure" sortOrder="9" showInDefault="1" showInWebsite="1" showInStore="0">

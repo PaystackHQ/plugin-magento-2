@@ -4,6 +4,7 @@ namespace Pstk\Paystack\Model\Ui;
 use Magento\Checkout\Model\ConfigProviderInterface;
 use Magento\Payment\Helper\Data as PaymentHelper;
 use Magento\Store\Model\StoreManagerInterface;
+use Pstk\Paystack\Gateway\RestrictedKey\KeyFormat;
 use Psr\Log\LoggerInterface;
 
 class ConfigProvider implements ConfigProviderInterface
@@ -45,23 +46,24 @@ class ConfigProvider implements ConfigProviderInterface
         try {
             $method = $this->getMethod();
 
-            $publicKey = $method->getConfigData('live_public_key');
-            if ($method->getConfigData('test_mode')) {
-                $publicKey = $method->getConfigData('test_public_key');
-            }
-
+            $publicKey = $this->getPublicKey();
             $integrationType = $method->getConfigData('integration_type') ?: 'inline';
             $baseUrl = $this->storeManager->getStore()->getBaseUrl();
 
+            $settings = [
+                'integration_type' => $integrationType,
+                'api_url' => $baseUrl . 'rest/',
+                'integration_type_standard_url' => $baseUrl . 'paystack/payment/setup',
+                'recreate_quote_url' => $baseUrl . 'paystack/payment/recreate',
+            ];
+            // Deprecated: the module's own checkout no longer reads it, third-party checkouts may.
+            if ($publicKey !== '') {
+                $settings['public_key'] = $publicKey;
+            }
+
             return [
                 'payment' => [
-                    \Pstk\Paystack\Model\Payment\Paystack::CODE => [
-                        'public_key' => $publicKey,
-                        'integration_type' => $integrationType,
-                        'api_url' => $baseUrl . 'rest/',
-                        'integration_type_standard_url' => $baseUrl . 'paystack/payment/setup',
-                        'recreate_quote_url' => $baseUrl . 'paystack/payment/recreate',
-                    ]
+                    \Pstk\Paystack\Model\Payment\Paystack::CODE => $settings
                 ]
             ];
         } catch (\Throwable $e) {
@@ -86,13 +88,28 @@ class ConfigProvider implements ConfigProviderInterface
         return $data;
     }
 
+    /**
+     * @return string The saved public key, or '' when the field does not hold one
+     */
     public function getPublicKey()
     {
         $method = $this->getMethod();
-        $publicKey = $method->getConfigData('live_public_key');
-        if ($method->getConfigData('test_mode')) {
-            $publicKey = $method->getConfigData('test_public_key');
+        $field = $method->getConfigData('test_mode') ? 'test_public_key' : 'live_public_key';
+        $publicKey = trim((string) $method->getConfigData($field));
+
+        if (KeyFormat::isPublicKeyShape($publicKey)) {
+            return $publicKey;
         }
-        return $publicKey;
+
+        if (KeyFormat::containsSecret($publicKey)) {
+            $path = 'payment/' . \Pstk\Paystack\Model\Payment\Paystack::CODE . '/' . $field;
+            $this->logger->warning(
+                "Paystack: the public key field holds a secret. Revoke that key in Paystack, then clear the "
+                    . "field with: bin/magento config:set $path '' (add --scope and --scope-code for a value "
+                    . "saved per website or store view)"
+            );
+        }
+
+        return '';
     }
 }

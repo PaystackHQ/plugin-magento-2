@@ -53,7 +53,6 @@ SH;
     private static function values(): array
     {
         return [
-            'PAYSTACK_TEST_PK' => RestrictedKeys::publicKey(),
             'PAYSTACK_TEST_RK' => RestrictedKeys::punctuated(),
             'PAYSTACK_TEST_WHSEC' => 'whsec_' . 'a$(touch executed)&;|<> b',
         ];
@@ -225,7 +224,7 @@ SH;
         $this->assertSame(0, $result['status'], $result['errors']);
         $this->assertSame('', $result['errors']);
         $this->assertFileDoesNotExist($this->directory . '/executed');
-        $this->assertContains(self::save('test_public_key', $values['PAYSTACK_TEST_PK']), $result['calls']);
+        $this->assertSame([], preg_grep('~public_key~', $result['calls']));
         $this->assertSame(
             [
                 self::save('test_webhook_secret', $values['PAYSTACK_TEST_WHSEC']),
@@ -237,6 +236,42 @@ SH;
         $this->assertCount(1, preg_grep('~test_secret_key~', $result['calls']));
         $this->assertStringNotContainsString($values['PAYSTACK_TEST_RK'], $result['output']);
         $this->assertStringNotContainsString($values['PAYSTACK_TEST_WHSEC'], $result['output']);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function leftoverPublicKeyProvider(): array
+    {
+        $value = RestrictedKeys::publicKey();
+
+        return [
+            'well formed' => ["PAYSTACK_TEST_PK='$value'"],
+            'unquoted' => ["PAYSTACK_TEST_PK=$value"],
+        ];
+    }
+
+    /**
+     * @dataProvider leftoverPublicKeyProvider
+     */
+    public function testPublicKeyLeftInEnvFileIsIgnored(string $line): void
+    {
+        $lines = self::lines(self::values());
+        $lines[] = $line;
+
+        $result = $this->runScript(implode("\n", $lines) . "\n");
+
+        $this->assertSame(0, $result['status'], $result['errors']);
+        $this->assertSame('', $result['errors']);
+        $this->assertStringNotContainsString(RestrictedKeys::publicKey(), $result['output']);
+        $this->assertSame([], preg_grep('~public_key|' . RestrictedKeys::publicKey() . '~', $result['calls']));
+    }
+
+    public function testExampleEnvFileNamesOnlyTheKeyAndTheSigningSecret(): void
+    {
+        preg_match_all('/^(PAYSTACK_\w+)=/m', file_get_contents(self::SOURCE . '.env.example'), $matches);
+
+        $this->assertSame(['PAYSTACK_TEST_RK', 'PAYSTACK_TEST_WHSEC'], $matches[1]);
     }
 
     /**

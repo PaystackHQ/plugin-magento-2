@@ -21,8 +21,8 @@
 
     <!-- Wrapped in a Proxy so PaymentSettlement's dependency graph
          (TransactionRepositoryInterface, SearchCriteriaBuilder) stays lazy
-         for Setup.php/Recreate.php, which extend AbstractPaystackStandard
-         but never call it. OrderRepositoryInterface is already an eager,
+         for Setup.php, which extends AbstractPaystackStandard but never
+         calls it. OrderRepositoryInterface is already an eager,
          direct constructor dependency of AbstractPaystackStandard itself, so
          the Proxy does not defer it. -->
     <type name="Pstk\Paystack\Controller\Payment\AbstractPaystackStandard">

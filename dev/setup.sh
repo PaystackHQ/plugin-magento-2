@@ -18,7 +18,7 @@ if [ ! -f ./.env ]; then
 fi
 
 # A line meant to set one of our names, so that a mistyped one is reported rather than skipped
-mentions_our_name="^[[:space:]]*(export[[:space:]]+)?(PAYSTACK_TEST_(PK|RK|WHSEC))([^[:upper:][:digit:]_]|$)"
+mentions_our_name="^[[:space:]]*(export[[:space:]]+)?(PAYSTACK_TEST_(RK|WHSEC))([^[:upper:][:digit:]_]|$)"
 # The only accepted form, as the value is taken verbatim from between the quotes
 well_formed="^PAYSTACK_TEST_[[:upper:]]+='([^']*)'[[:space:]]*$"
 
@@ -34,7 +34,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     fi
 done < ./.env
 
-for name in PAYSTACK_TEST_PK PAYSTACK_TEST_RK PAYSTACK_TEST_WHSEC; do
+for name in PAYSTACK_TEST_RK PAYSTACK_TEST_WHSEC; do
     case "${!name}" in
         ""|*your_*_here*)
             echo "ERROR: set $name in .env" >&2
@@ -93,7 +93,6 @@ echo ""
 echo "==> Configuring Paystack payment method..."
 mage config:set payment/pstk_paystack/active 1
 mage config:set payment/pstk_paystack/test_mode 1
-mage config:set payment/pstk_paystack/test_public_key "$PAYSTACK_TEST_PK"
 mage config:set payment/pstk_paystack/integration_type inline
 
 echo ""

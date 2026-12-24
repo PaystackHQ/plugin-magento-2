@@ -3,6 +3,7 @@
 namespace Pstk\Paystack\Test\Unit\Controller\Payment;
 
 use PHPUnit\Framework\TestCase;
+use Pstk\Paystack\Test\Unit\Fixture\StubsFailurePageSession;
 use PHPUnit\Framework\MockObject\MockObject;
 use Pstk\Paystack\Controller\Payment\Setup;
 use Pstk\Paystack\Gateway\PaystackApiClient;
@@ -32,6 +33,8 @@ use Psr\Log\LoggerInterface;
 
 class SetupTest extends TestCase
 {
+    use StubsFailurePageSession;
+
     /** @var MockObject|PaystackApiClient */
     private $paystackClient;
 
@@ -63,6 +66,7 @@ class SetupTest extends TestCase
     {
         $this->paystackClient = $this->createMock(PaystackApiClient::class);
         $this->checkoutSession = $this->createMock(CheckoutSession::class);
+        $this->stubFailurePageSession($this->checkoutSession);
         $this->orderInterface = $this->createMock(Order::class);
         $this->paymentHelper = $this->createMock(PaymentHelper::class);
         $this->storeManager = $this->createMock(StoreManagerInterface::class);
@@ -461,8 +465,8 @@ class SetupTest extends TestCase
         // The raw ApiException message ("Invalid key" — built from curl_error()
         // and Paystack's raw response body in real use) must never reach the
         // customer-facing failure page; only the fixed, safe string may.
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage')
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage')
             ->with($this->callback(function ($message) {
                 $text = (string) $message;
                 return !str_contains($text, 'Invalid key')
@@ -511,8 +515,8 @@ class SetupTest extends TestCase
         $this->paystackClient->method('initializeTransaction')
             ->willThrowException(new \RuntimeException('unexpected internal detail'));
 
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage')
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage')
             ->with($this->callback(function ($message) {
                 $text = (string) $message;
                 return !str_contains($text, 'unexpected internal detail')
@@ -520,5 +524,82 @@ class SetupTest extends TestCase
             }));
 
         $controller->execute();
+    }
+
+    public function testTheInitializeRequestKeepsItsExactFields(): void
+    {
+        $controller = $this->createController();
+        $this->primeOrder(5000.00, 'NGN');
+        $this->transactionValidator->method('expectedSubunits')->willReturn(500000);
+
+        $sent = null;
+        $this->paystackClient->expects($this->once())
+            ->method('initializeTransaction')
+            ->willReturnCallback(function (array $params) use (&$sent) {
+                $sent = $params;
+
+                return (object) ['data' => (object) ['authorization_url' => 'https://checkout.paystack.com/abc123']];
+            });
+
+        $controller->execute();
+
+        $expected = [
+            'first_name' => 'John',
+            'last_name' => 'Doe',
+            'amount' => 500000,
+            'email' => 'john@example.com',
+            'reference' => '000000001',
+            'currency' => 'NGN',
+            'callback_url' => 'https://example.com/paystack/payment/callback',
+            'metadata' => ['custom_fields' => [
+                ['display_name' => 'Plugin', 'variable_name' => 'plugin', 'value' => 'magento-2'],
+            ]],
+        ];
+        ksort($expected);
+        ksort($sent);
+        $this->assertSame($expected, $sent);
+    }
+
+    public function testAFailureWithoutAMessageClearsAnEarlierOne(): void
+    {
+        $controller = $this->createController();
+        $other = $this->createMock(MethodInterface::class);
+        $other->method('getCode')->willReturn('checkmo');
+        $lastOrder = $this->createMock(Order::class);
+        $lastOrder->method('getIncrementId')->willReturn('000000002');
+        $order = $this->createMock(Order::class);
+        $payment = $this->createMock(Payment::class);
+        $payment->method('getMethod')->willReturn(Paystack::CODE);
+        $order->method('getPayment')->willReturn($payment);
+        $this->checkoutSession->method('getLastRealOrder')->willReturn($lastOrder);
+        $this->orderInterface->method('loadByIncrementId')->willReturn($order);
+        $this->paymentHelper->method('getMethodInstance')->willReturn($other);
+        $this->failurePage->expects($this->never())->method('setErrorMessage');
+
+        $controller->execute();
+
+        $this->assertSame([''], $this->failureWrites);
+    }
+
+    public function testAFailureWithoutAMessageOrFailurePageAddsNoEmptyMessage(): void
+    {
+        $controller = $this->createController();
+        $this->lastQuoteId = $this->lastOrderId = null;
+        $other = $this->createMock(MethodInterface::class);
+        $other->method('getCode')->willReturn('checkmo');
+        $lastOrder = $this->createMock(Order::class);
+        $lastOrder->method('getIncrementId')->willReturn('000000002');
+        $order = $this->createMock(Order::class);
+        $payment = $this->createMock(Payment::class);
+        $payment->method('getMethod')->willReturn(Paystack::CODE);
+        $order->method('getPayment')->willReturn($payment);
+        $this->checkoutSession->method('getLastRealOrder')->willReturn($lastOrder);
+        $this->orderInterface->method('loadByIncrementId')->willReturn($order);
+        $this->paymentHelper->method('getMethodInstance')->willReturn($other);
+        $this->messageManager->expects($this->never())->method('addErrorMessage');
+
+        $controller->execute();
+
+        $this->assertSame([], $this->failureWrites);
     }
 }

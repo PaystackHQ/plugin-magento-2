@@ -4,4 +4,27 @@ namespace Pstk\Paystack\Gateway\Exception;
 
 class ApiException extends \Exception
 {
+    /** @var string|null */
+    private $paystackCode;
+
+    /**
+     * @param string          $message
+     * @param int             $code         HTTP status, 0 without an answer
+     * @param \Throwable|null $previous
+     * @param string|null     $paystackCode The `code` field of Paystack's response body
+     */
+    public function __construct(
+        string $message = '',
+        int $code = 0,
+        ?\Throwable $previous = null,
+        ?string $paystackCode = null
+    ) {
+        parent::__construct($message, $code, $previous);
+        $this->paystackCode = $paystackCode;
+    }
+
+    public function getPaystackCode(): ?string
+    {
+        return $this->paystackCode;
+    }
 }

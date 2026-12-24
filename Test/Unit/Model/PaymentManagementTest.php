@@ -605,4 +605,66 @@ class PaymentManagementTest extends TestCase
         $this->assertFalse($result['final'], 'Retry-safe: nothing was charged through us.');
         $this->assertEquals('Payment could not be verified. Please try again.', $result['message']);
     }
+
+    /**
+     * @return array<string, array{0: mixed}>
+     */
+    public static function matchingOrderIdProvider(): array
+    {
+        return [
+            'string' => ['1'],
+            'integer' => [1],
+            'null counts as absent' => [null],
+            'empty counts as absent' => [''],
+        ];
+    }
+
+    /**
+     * @param mixed $orderId
+     * @dataProvider matchingOrderIdProvider
+     */
+    public function testVerifyPaymentAcceptsItsOwnOrderId($orderId): void
+    {
+        $txData = $this->buildTxData('success', '42');
+        $txData->metadata->orderId = $orderId;
+        $this->paystackClient->method('verifyTransaction')->willReturn((object) ['data' => $txData]);
+        $this->stubMatchingOrder('42');
+        $this->eventManager->expects($this->once())->method('dispatch');
+
+        $result = json_decode($this->paymentManagement->verifyPayment('PSK_abc123_-~-_42'), true);
+
+        $this->assertTrue($result['status']);
+    }
+
+    /**
+     * @return array<string, array{0: mixed}>
+     */
+    public static function otherOrderIdProvider(): array
+    {
+        return [
+            'another order' => ['2'],
+            'array' => [['1']],
+            'object' => [(object) ['id' => 1]],
+        ];
+    }
+
+    /**
+     * @param mixed $orderId
+     * @dataProvider otherOrderIdProvider
+     */
+    public function testVerifyPaymentRejectsAChargeForAnotherOrderOnTheSameQuote($orderId): void
+    {
+        $txData = $this->buildTxData('success', '42');
+        $txData->metadata->orderId = $orderId;
+        $this->paystackClient->method('verifyTransaction')->willReturn((object) ['data' => $txData]);
+        $this->stubMatchingOrder('42');
+        $this->eventManager->expects($this->never())->method('dispatch');
+        $this->orderRepository->expects($this->never())->method('save');
+
+        $result = json_decode($this->paymentManagement->verifyPayment('PSK_abc123_-~-_42'), true);
+
+        $this->assertFalse($result['status']);
+        $this->assertSame('quote_mismatch', $result['reason']);
+        $this->assertTrue($result['final']);
+    }
 }

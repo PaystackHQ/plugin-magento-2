@@ -3,6 +3,7 @@
 namespace Pstk\Paystack\Test\Unit\Controller\Payment;
 
 use PHPUnit\Framework\TestCase;
+use Pstk\Paystack\Test\Unit\Fixture\StubsFailurePageSession;
 use PHPUnit\Framework\MockObject\MockObject;
 use Pstk\Paystack\Controller\Payment\Callback;
 use Pstk\Paystack\Gateway\PaystackApiClient;
@@ -32,6 +33,8 @@ use Psr\Log\LoggerInterface;
 
 class CallbackTest extends TestCase
 {
+    use StubsFailurePageSession;
+
     /** @var Callback */
     private $controller;
 
@@ -66,6 +69,8 @@ class CallbackTest extends TestCase
         $this->request = $this->createMock(HttpRequest::class);
         $this->orderInterface = $this->createMock(\Magento\Sales\Model\Order::class);
         $this->messageManager = $this->createMock(MessageManager::class);
+        $checkoutSession = $this->createMock(CheckoutSession::class);
+        $this->stubFailurePageSession($checkoutSession);
         $this->logger = $this->createMock(LoggerInterface::class);
         $this->orderRepository = $this->createMock(OrderRepositoryInterface::class);
         // Unconfigured: PaymentSettlement's fresh-refetch falls back to the
@@ -115,7 +120,7 @@ class CallbackTest extends TestCase
             $this->createMock(PageFactory::class),
             $this->orderRepository,
             $this->orderInterface,
-            $this->createMock(CheckoutSession::class),
+            $checkoutSession,
             $this->createMock(PaymentHelper::class),
             $this->messageManager,
             $this->createMock(ConfigProvider::class),
@@ -294,8 +299,8 @@ class CallbackTest extends TestCase
             ->with('reference')
             ->willReturn(null);
 
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage');
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage');
 
         $this->eventManager->expects($this->never())->method('dispatch');
 
@@ -311,8 +316,8 @@ class CallbackTest extends TestCase
         $this->paystackClient->method('verifyTransaction')
             ->willThrowException(new ApiException('Transaction failed'));
 
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage');
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage');
 
         $this->eventManager->expects($this->never())->method('dispatch');
 
@@ -347,7 +352,7 @@ class CallbackTest extends TestCase
         $this->orderInterface->method('loadByIncrementId')->willReturn($order);
 
         $this->eventManager->expects($this->never())->method('dispatch');
-        $this->messageManager->expects($this->once())->method('addErrorMessage');
+        $this->failurePage->expects($this->once())->method('setErrorMessage');
         // The other half of the observable: the customer must not be told it worked.
         $this->messageManager->expects($this->never())->method('addSuccessMessage');
 
@@ -398,7 +403,7 @@ class CallbackTest extends TestCase
             ->willThrowException(new \RuntimeException('connection reset'));
 
         $this->eventManager->expects($this->never())->method('dispatch');
-        $this->messageManager->expects($this->once())->method('addErrorMessage');
+        $this->failurePage->expects($this->once())->method('setErrorMessage');
         $this->messageManager->expects($this->never())->method('addSuccessMessage');
 
         $controller->execute();
@@ -416,8 +421,8 @@ class CallbackTest extends TestCase
         $this->paystackClient->method('verifyTransaction')
             ->willThrowException(new \RuntimeException('SQLSTATE[HY000] internal detail'));
 
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage')
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage')
             ->with($this->callback(function ($message) {
                 return strpos((string) $message, 'internal detail') === false;
             }));
@@ -442,8 +447,8 @@ class CallbackTest extends TestCase
                 'status' => $status,
             ]]);
 
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage')
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage')
             ->with($this->callback(function ($message) {
                 return stripos((string) $message, 'do not pay again') !== false;
             }));
@@ -469,8 +474,8 @@ class CallbackTest extends TestCase
         $this->paystackClient->method('verifyTransaction')
             ->willThrowException(new ApiException('Transaction reference not found'));
 
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage')
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage')
             ->with($this->callback(function ($message) {
                 return stripos((string) $message, 'reference not found') === false;
             }));
@@ -497,7 +502,7 @@ class CallbackTest extends TestCase
         $this->eventManager->method('dispatch')
             ->willThrowException(new \RuntimeException('observer blew up after saving'));
 
-        $this->messageManager->expects($this->never())->method('addErrorMessage');
+        $this->failurePage->expects($this->never())->method('setErrorMessage');
         $this->messageManager->expects($this->once())
             ->method('addWarningMessage')
             ->with($this->callback(function ($message) {
@@ -553,8 +558,8 @@ class CallbackTest extends TestCase
         // AMOUNT_MISMATCH means the payment DID complete, just not for enough —
         // asserting the copy is the regression test for the bug where this
         // branch used to say "was not completed", which is false here.
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage')
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage')
             ->with($this->callback(function ($m) {
                 return str_contains((string) $m, 'do not pay again');
             }));
@@ -582,8 +587,8 @@ class CallbackTest extends TestCase
         $this->orderInterface->method('loadByIncrementId')->willReturn($order);
 
         $this->eventManager->expects($this->never())->method('dispatch');
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage')
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage')
             ->with($this->callback(function ($m) {
                 return str_contains((string) $m, 'do not pay again');
             }));
@@ -615,8 +620,8 @@ class CallbackTest extends TestCase
         $this->orderInterface->method('loadByIncrementId')->willReturn($order);
 
         $this->eventManager->expects($this->never())->method('dispatch');
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage')
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage')
             ->with($this->callback(function ($m) {
                 return str_contains((string) $m, 'do not pay again');
             }));
@@ -657,8 +662,8 @@ class CallbackTest extends TestCase
             ->customerMessage(TransactionValidator::REASON_ORDER_NOT_PAYABLE);
 
         $this->eventManager->expects($this->never())->method('dispatch');
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage')
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage')
             ->with($expected);
         $this->messageManager->expects($this->never())->method('addSuccessMessage');
 
@@ -689,8 +694,8 @@ class CallbackTest extends TestCase
         $this->orderInterface->method('loadByIncrementId')->willReturn($order);
 
         $this->eventManager->expects($this->never())->method('dispatch');
-        $this->messageManager->expects($this->once())
-            ->method('addErrorMessage')
+        $this->failurePage->expects($this->once())
+            ->method('setErrorMessage')
             ->with($this->callback(function ($m) {
                 return str_contains((string) $m, 'do not pay again');
             }));

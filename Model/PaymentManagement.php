@@ -115,7 +115,16 @@ class PaymentManagement implements \Pstk\Paystack\Api\PaymentManagementInterface
                 'tx_meta_quoteId' => $transaction_details->data->metadata->quoteId ?? 'missing',
             ]);
 
-            if ($order && (string)$order->getQuoteId() === (string)$quoteId && (string)($transaction_details->data->metadata->quoteId ?? null) === (string)$quoteId) {
+            // Absent for a popup opened before orderId was sent.
+            $metaOrderId = $transaction_details->data->metadata->orderId ?? null;
+
+            $isSessionQuote = $order && (string)$order->getQuoteId() === (string)$quoteId;
+            $isChargedForQuote = $isSessionQuote
+                && (string)($transaction_details->data->metadata->quoteId ?? null) === (string)$quoteId;
+
+            if ($isChargedForQuote
+                && $this->transactionValidator->isOrderIdAbsentOrMatching($metaOrderId, $order)
+            ) {
 
                 $registration = $this->paymentSettlement->register(
                     $transaction_details,
@@ -156,7 +165,7 @@ class PaymentManagement implements \Pstk\Paystack\Api\PaymentManagementInterface
                 ]);
                 return $this->failureResponse($failureReason);
             }
-            $this->logger->warning('Paystack: quoteId mismatch — order not updated');
+            $this->logger->warning('Paystack: quoteId or orderId mismatch — order not updated');
         } catch (\Throwable $e) {
             $this->logger->error('Paystack: verifyPayment exception', ['error' => $e->getMessage()]);
 

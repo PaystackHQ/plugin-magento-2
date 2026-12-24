@@ -269,4 +269,77 @@ class PaystackApiClientRequestTest extends TestCase
             FakeCurl::$requests[0][CURLOPT_URL]
         );
     }
+
+    public function testALookUpIsTheSameRequestWithAShortLimit(): void
+    {
+        FakeCurl::respond(200, '{"status":true,"data":{"reference":"a/b c"}}');
+        FakeCurl::respond(200, '{"status":true,"data":{"reference":"a/b c"}}');
+
+        $this->assertEquals($this->client->verifyTransaction('a/b c'), $this->client->lookUpTransaction('a/b c'));
+
+        [$verify, $lookUp] = FakeCurl::$requests;
+        $this->assertSame(30, $verify[CURLOPT_TIMEOUT]);
+        $this->assertSame(5, $lookUp[CURLOPT_TIMEOUT]);
+        unset($verify[CURLOPT_TIMEOUT], $lookUp[CURLOPT_TIMEOUT]);
+        $this->assertSame($verify, $lookUp);
+    }
+
+    /**
+     * @return array<string, array{0: int, 1: int}>
+     */
+    public static function lookUpTimeoutProvider(): array
+    {
+        // curl reads 0 as no limit.
+        return ['given' => [2, 2], 'none left' => [0, 1], 'negative' => [-3, 1]];
+    }
+
+    /**
+     * @dataProvider lookUpTimeoutProvider
+     */
+    public function testALookUpTakesItsLimitAndNeverRunsUnlimited(int $given, int $sent): void
+    {
+        FakeCurl::respond(200, '{"status":true}');
+
+        $this->client->lookUpTransaction('ref', $given);
+
+        $this->assertSame($sent, FakeCurl::$requests[0][CURLOPT_TIMEOUT]);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string|null}>
+     */
+    public static function bodyCodeProvider(): array
+    {
+        return [
+            'a code' => ['{"status":false,"message":"No","code":"transaction_not_found"}', 'transaction_not_found'],
+            'no code' => ['{"status":false,"message":"No"}', null],
+            'code is a number' => ['{"status":false,"message":"No","code":404}', null],
+            'code is an object' => ['{"status":false,"message":"No","code":{"a":1}}', null],
+            'body is not an object' => ['[1]', null],
+        ];
+    }
+
+    /**
+     * @dataProvider bodyCodeProvider
+     */
+    public function testARefusalCarriesTheBodyCodeBesideTheStatus(string $body, ?string $code): void
+    {
+        FakeCurl::respond(400, $body);
+
+        $e = $this->refused(function () {
+            $this->client->lookUpTransaction('ref');
+        });
+
+        $this->assertSame($code, $e->getPaystackCode());
+        $this->assertSame(400, $e->getCode());
+    }
+
+    public function testALookUpRefusesADotSegmentReference(): void
+    {
+        $this->refused(function () {
+            $this->client->lookUpTransaction('..');
+        });
+
+        $this->assertSame([], FakeCurl::$requests);
+    }
 }

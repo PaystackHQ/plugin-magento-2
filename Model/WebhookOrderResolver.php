@@ -31,7 +31,7 @@ use Psr\Log\LoggerInterface;
 
 /**
  * Finds the order a verified `charge.success` webhook is for. Inline (popup)
- * payments use a Paystack-generated reference, so several orders can share one
+ * payments never use a bare increment id as reference, and several orders can share one
  * `quote_id` once the customer has cancelled and retried (issue #69) and the
  * quote alone no longer names the order. First match wins, in this order:
  *

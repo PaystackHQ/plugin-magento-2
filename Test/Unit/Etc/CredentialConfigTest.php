@@ -200,6 +200,40 @@ class CredentialConfigTest extends TestCase
         $this->assertSame($expected, trim((string) $argument));
     }
 
+    /**
+     * @dataProvider modeProvider
+     */
+    public function testPublicKeyFieldStaysDeclaredButHiddenInEveryScope(string $mode): void
+    {
+        // Declared, so config:set scripts that still pass a public key keep working.
+        $field = $this->systemField($mode . '_public_key');
+
+        foreach (['showInDefault', 'showInWebsite', 'showInStore'] as $flag) {
+            $this->assertSame('0', (string) $field[$flag], $flag);
+        }
+    }
+
+    public function testCspAllowsNoUsageTrackerHost(): void
+    {
+        $hosts = [];
+        foreach ($this->load('csp_whitelist.xml')->policies->policy as $policy) {
+            foreach ($policy->values->value as $value) {
+                $hosts[(string) $policy['id']][] = (string) $value;
+            }
+        }
+
+        $this->assertSame([
+            'script-src' => ['js.paystack.co'],
+            'connect-src' => ['api.paystack.co', 'js.paystack.co'],
+            'frame-src' => ['checkout.paystack.com', 'standard.paystack.co'],
+        ], $hosts);
+        // The header comment lists the hosts too.
+        $this->assertStringNotContainsString(
+            'plugin-tracker',
+            file_get_contents(__DIR__ . '/../../../etc/csp_whitelist.xml')
+        );
+    }
+
     public function testAdminAreaAddsNoDependencyInjection(): void
     {
         $this->assertCount(0, $this->load('adminhtml/di.xml')->children());

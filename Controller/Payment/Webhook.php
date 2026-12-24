@@ -229,7 +229,10 @@ class Webhook extends AbstractPaystackStandard
             // Only reported to Paystack's plugin tracker once the settlement
             // gate has actually passed — logging it earlier told Paystack a
             // charge succeeded even for rejected settlements.
-            $this->paystackClient->logTransactionSuccess($reference, $this->configProvider->getPublicKey());
+            $publicKey = $this->configProvider->getPublicKey();
+            if ($publicKey !== '') {
+                $this->paystackClient->logTransactionSuccess($reference, $publicKey);
+            }
 
             // dispatch the `payment_verify_after` event to update the order status
             $this->eventManager->dispatch('paystack_payment_verify_after', [

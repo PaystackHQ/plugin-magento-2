@@ -8,6 +8,9 @@ use Pstk\Paystack\Model\Payment\Paystack as PaystackModel;
 
 class PaystackApiClient
 {
+    /** Seconds */
+    private const DEFAULT_TIMEOUT = 30;
+
     /** @var PaymentHelper */
     private $paymentHelper;
 
@@ -92,12 +95,35 @@ class PaystackApiClient
      */
     public function verifyTransaction(string $reference): object
     {
+        return $this->fetchTransaction($reference, self::DEFAULT_TIMEOUT);
+    }
+
+    /**
+     * verifyTransaction() with a short limit, for checks a shopper is waiting on
+     * and that may fail.
+     *
+     * @param string $reference
+     * @param int    $timeout   Seconds, at least 1
+     * @return object
+     * @throws ApiException
+     */
+    public function lookUpTransaction(string $reference, int $timeout = 5): object
+    {
+        // curl reads 0 as no limit.
+        return $this->fetchTransaction($reference, max(1, $timeout));
+    }
+
+    /**
+     * @throws ApiException
+     */
+    private function fetchTransaction(string $reference, int $timeout): object
+    {
         // curl collapses these dot segments, which turns the request into one for another route.
         if ($reference === '.' || $reference === '..') {
             throw new ApiException('Invalid transaction reference');
         }
 
-        return $this->request('GET', '/transaction/verify/' . rawurlencode($reference));
+        return $this->request('GET', '/transaction/verify/' . rawurlencode($reference), null, $timeout);
     }
 
     /**
@@ -172,17 +198,22 @@ class PaystackApiClient
      * @param string     $method  HTTP method (GET or POST)
      * @param string     $endpoint API path (e.g. /transaction/verify/ref)
      * @param array|null $data     POST body data (will be JSON-encoded)
+     * @param int        $timeout  Seconds
      * @return object Decoded JSON response body
      * @throws ApiException
      */
-    private function request(string $method, string $endpoint, ?array $data = null): object
-    {
+    private function request(
+        string $method,
+        string $endpoint,
+        ?array $data = null,
+        int $timeout = self::DEFAULT_TIMEOUT
+    ): object {
         $response = $this->transport->send(
             $method,
             $endpoint,
             $this->getSecretKey(),
             $data === null ? null : (string) json_encode($data),
-            30
+            $timeout
         );
 
         if ($response['error'] !== null) {
@@ -198,7 +229,8 @@ class PaystackApiClient
 
         if ($statusCode >= 400 || (isset($body->status) && !$body->status)) {
             $message = $body->message ?? 'Paystack API request failed';
-            throw new ApiException($message, $statusCode);
+            $paystackCode = $body->code ?? null;
+            throw new ApiException($message, $statusCode, null, is_string($paystackCode) ? $paystackCode : null);
         }
 
         return $body;

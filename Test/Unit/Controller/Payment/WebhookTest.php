@@ -2070,4 +2070,39 @@ class WebhookTest extends TestCase
             $this->assertStringNotContainsString($sensitive, implode("\n", $logged));
         }
     }
+
+    /**
+     * @return array<string, array{0: string, 1: int}>
+     */
+    public static function trackerKeyProvider(): array
+    {
+        return [
+            'no public key saved' => ['', 0],
+            'public key saved' => ['pk_test_123', 1],
+        ];
+    }
+
+    /**
+     * @dataProvider trackerKeyProvider
+     */
+    public function testTheTrackerIsCalledOnlyWithAPublicKey(string $publicKey, int $calls): void
+    {
+        $this->request->method('getContent')->willReturn(json_encode([
+            'event' => 'charge.success',
+            'data' => ['status' => 'success', 'reference' => 'ORDER_100'],
+        ]));
+        $this->givenVerifiedSignature();
+        $this->paystackClient->method('verifyTransaction')->willReturn((object) [
+            'data' => (object) $this->settledVerifyData('ORDER_100'),
+        ]);
+        $this->configProvider->method('getPublicKey')->willReturn($publicKey);
+        $this->orderInterface->method('loadByIncrementId')->willReturn($this->createSettledOrder('ORDER_100'));
+
+        $this->paystackClient->expects($this->exactly($calls))->method('logTransactionSuccess');
+        $this->eventManager->expects($this->once())->method('dispatch');
+        $this->rawResult->expects($this->once())->method('setContents')->with('success');
+        $this->rawResult->expects($this->once())->method('setHttpResponseCode')->with(200);
+
+        $this->controller->execute();
+    }
 }
