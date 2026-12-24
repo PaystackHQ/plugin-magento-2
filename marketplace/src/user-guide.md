@@ -36,7 +36,7 @@ A restricted key can only do what you allow. If it ever leaks, it does far less 
 3. Copy the full key. A test key starts with `rk_test_` and a live key with `rk_live_`.
 4. Paste it into the field for the same mode and click **Save Config**.
 
-If you set an expiry date, replace the key before that date. When it expires, payments stop.
+Note the key's expiry date, and replace the key before then. When it expires, payments stop.
 
 ### What happens when you save
 
@@ -81,7 +81,7 @@ When you are ready to accept real payments, set **Test Mode** to *No*, enter you
 
 A webhook lets Paystack notify your store directly when a payment succeeds, so orders are confirmed even if the customer closes their browser before returning. This matters most with the Redirect integration type.
 
-1. In your Paystack dashboard, go to **Settings > API Keys & Webhooks**.
+1. In your Paystack Dashboard, go to **Developers > Webhooks**. On the older Dashboard, this is **Settings > API Keys & Webhooks**.
 2. Set the Webhook URL to `https://yourdomain.com/paystack/payment/webhook`.
 3. Save.
 4. Go to **Developers > API configuration > Webhook signing secret** and copy the secret for the mode you use. It starts with `whsec_`.

@@ -66,7 +66,7 @@ A public key is not needed. A secret key (`sk_`) saved by an earlier version kee
 
 For reliable payment confirmation (especially for the redirect flow), set up a webhook in your Paystack dashboard:
 
-1. Go to **Settings > API Keys & Webhooks** on your [Paystack dashboard](https://dashboard.paystack.com/#/settings/developer)
+1. Go to **Developers > Webhooks** on your [Paystack dashboard](https://dashboard.paystack.com/v2). On the older dashboard, this is **Settings > API Keys & Webhooks**
 2. Set the Webhook URL to: `https://yourdomain.com/paystack/payment/webhook`
 3. Save the webhook signing secret in the Paystack settings (see above). A store that uses a restricted key refuses every webhook until this is done
 4. The module handles `charge.success` events and automatically updates order status
