@@ -337,9 +337,14 @@ class ConfigProviderTest extends TestCase
         $this->configProvider->getPublicKey();
 
         $this->assertCount(1, $logged);
-        $this->assertStringContainsString('Revoke that key', $logged[0][0]);
-        $this->assertStringContainsString("bin/magento config:set payment/pstk_paystack/$field ''", $logged[0][0]);
-        $this->assertStringContainsString('--scope and --scope-code', $logged[0][0]);
+        // A replacement comes first: revoking the key the store runs on would stop its payments.
+        $this->assertSame(
+            "Paystack: the public key field holds a secret, so treat it as exposed. If the store also uses it as its "
+            . "key or signing secret, save a replacement first, then revoke it in Paystack and clear the field with: "
+            . "bin/magento config:set payment/pstk_paystack/$field '' (add --scope and --scope-code for a value saved "
+            . "per website or store view)",
+            $logged[0][0]
+        );
         $this->assertStringNotContainsString($secret, json_encode($logged));
     }
 
@@ -355,18 +360,99 @@ class ConfigProviderTest extends TestCase
             'after a public key' => ['pk_' . 'test_abc ' . $secret, true],
             'on its own line' => ["label\n" . $secret, true],
             'inside a word' => ['task_runner', false],
-            'glued on' => ['pk_' . 'test_abc' . $secret, false],
+            'glued on' => ['pk_' . 'test_abc' . $secret, true],
+            'a prefix without a mode inside a word' => ['pk_' . 'test_abc' . 'sk_' . 'abc', false],
+            'risk_' => ['risk_' . 'score', false],
+            'desk_' => ['desk_' . 'phone', false],
         ];
     }
 
     /**
      * @dataProvider warnedProvider
      */
-    public function testTheWarningIsForASecretAtTheStartOrAfterWhitespace(string $saved, bool $warns): void
+    public function testTheWarningIsForAValueThatHoldsASecret(string $saved, bool $warns): void
     {
         $this->givenTestPublicKey($saved);
         $this->logger->expects($warns ? $this->once() : $this->never())->method('warning');
 
         $this->assertSame('', $this->configProvider->getPublicKey());
+    }
+
+    /**
+     * @return array<string, array{0: bool, 1: array<string, string>}>
+     */
+    public static function savedCredentialsProvider(): array
+    {
+        $value = function (string $type, string $mode, string $fill): string {
+            return $type . '_' . $mode . '_' . str_repeat($fill, 8);
+        };
+        $secrets = function (string $keyType) use ($value): array {
+            return [
+                'test_secret_key' => $value($keyType, 'test', 'aa11'),
+                'live_secret_key' => $value($keyType, 'live', 'bb22'),
+                'test_webhook_secret' => 'whsec_' . str_repeat('cc33', 8),
+                'live_webhook_secret' => 'whsec_' . str_repeat('dd44', 8),
+            ];
+        };
+        $publicFields = function (string $test, string $live): array {
+            return ['test_public_key' => $test, 'live_public_key' => $live];
+        };
+
+        $saved = [
+            'restricted keys' => $secrets('rk')
+                + $publicFields($value('pk', 'test', 'ee55'), $value('pk', 'live', 'ff66')),
+            'secret keys' => $secrets('sk')
+                + $publicFields($value('pk', 'test', 'ee55'), $value('pk', 'live', 'ff66')),
+            'restricted keys in the public key fields' => $secrets('rk')
+                + $publicFields($value('rk', 'test', '1a1a'), $value('rk', 'live', '2b2b')),
+            'secret keys in the public key fields' => $secrets('sk')
+                + $publicFields($value('sk', 'test', '3c3c'), $value('sk', 'live', '4d4d')),
+            'signing secrets in the public key fields' => $secrets('rk')
+                + $publicFields('whsec_' . str_repeat('5e5e', 8), 'whsec_' . str_repeat('6f6f', 8)),
+            'public and secret key in one field' => $secrets('rk') + $publicFields(
+                $value('pk', 'test', 'ee55') . ' ' . $value('sk', 'test', '3c3c'),
+                $value('pk', 'live', 'ff66') . ' ' . $value('sk', 'live', '4d4d')
+            ),
+        ];
+
+        $cases = [];
+        foreach ($saved as $name => $config) {
+            $cases["$name, test mode"] = [true, $config];
+            $cases["$name, live mode"] = [false, $config];
+        }
+
+        return $cases;
+    }
+
+    /**
+     * @dataProvider savedCredentialsProvider
+     */
+    public function testTheCheckoutConfigHoldsNoSecret(bool $testMode, array $saved): void
+    {
+        $this->setupStore();
+        $this->paymentMethod->method('getConfigData')->willReturnCallback(function ($field) use ($testMode, $saved) {
+            return $field === 'test_mode' ? $testMode : ($saved[$field] ?? null);
+        });
+        $logged = '';
+        $this->logger->method('warning')->willReturnCallback(function ($message, array $context = []) use (&$logged) {
+            $logged .= $message . json_encode($context);
+        });
+
+        $config = $this->configProvider->getConfig();
+        $encoded = json_encode($config);
+
+        $this->assertArrayHasKey(Paystack::CODE, $config['payment']);
+        $secrets = array_values($this->configProvider->getSecretKeyArray());
+        foreach ($saved as $value) {
+            foreach (explode(' ', $value) as $part) {
+                if (strpos($part, 'pk_') !== 0) {
+                    $secrets[] = $part;
+                }
+            }
+        }
+        foreach ($secrets as $secret) {
+            $this->assertStringNotContainsString($secret, $encoded);
+            $this->assertStringNotContainsString($secret, $logged);
+        }
     }
 }

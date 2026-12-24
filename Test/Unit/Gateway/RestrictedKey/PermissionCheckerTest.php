@@ -426,8 +426,57 @@ class PermissionCheckerTest extends TestCase
         $this->calls = [];
         $this->checker->clock += 1.0;
 
-        $this->assertSame(PermissionChecker::OK, $this->check()['code']);
+        $this->assertSame(PermissionChecker::OK, $this->checker->check(RestrictedKeys::restricted('live'))['code']);
         $this->assertCount(13, $this->calls);
+    }
+
+    public function testAKeyIsProbedOnceAndItsVerdictRepeated(): void
+    {
+        $first = $this->check();
+        $second = $this->check();
+
+        $this->assertSame(PermissionChecker::OK, $first['code']);
+        $this->assertSame($first, $second);
+        $this->assertCount(13, $this->calls);
+
+        $this->assertSame(PermissionChecker::OK, $this->checker->check(RestrictedKeys::restricted('live'))['code']);
+        $this->assertCount(26, $this->calls);
+        $this->assertSame(RestrictedKeys::restricted('live'), $this->calls[13][2]);
+    }
+
+    public function testAnUnverifiableVerdictIsRememberedToo(): void
+    {
+        $this->responses[self::READ] = self::answer(503, 'Unavailable');
+
+        $this->assertSame($this->check(), $this->check());
+        $this->assertCount(1, $this->calls);
+    }
+
+    public function testAFaultOnThisServerIsNotRemembered(): void
+    {
+        $this->responses[self::READ] = new \RuntimeException('transient fault');
+        $this->assertSame(PermissionChecker::REASON_ERROR, $this->check()['reason']);
+
+        unset($this->responses[self::READ]);
+        $this->assertSame(PermissionChecker::OK, $this->check()['code']);
+        $this->assertCount(14, $this->calls);
+    }
+
+    public function testNothingRememberedHoldsTheKey(): void
+    {
+        $key = RestrictedKeys::restricted();
+        $this->check();
+
+        $kept = [];
+        foreach ((new \ReflectionClass(PermissionChecker::class))->getProperties() as $property) {
+            // The transport is the mock here, which records its calls.
+            if (!$property->isStatic() && $property->getName() !== 'transport') {
+                $kept[$property->getName()] = $property->getValue($this->checker);
+            }
+        }
+
+        $this->assertSame([hash('sha256', $key)], array_keys($kept['verdicts']));
+        $this->assertStringNotContainsString($key, var_export($kept, true));
     }
 
     public function testRealClockAllowsAllProbes(): void

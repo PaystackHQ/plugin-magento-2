@@ -171,6 +171,73 @@ class KeyFormatTest extends TestCase
         $this->assertSame($mode, KeyFormat::mode($value));
     }
 
+    /**
+     * @return array<string, array{0: string, 1: bool}>
+     */
+    public static function containedSecretProvider(): array
+    {
+        $body = 'test_' . str_repeat('ab12', 8);
+        $cases = [];
+        foreach (['sk_', 'rk_', 'whsec_'] as $prefix) {
+            $secret = $prefix . $body;
+            $cases += [
+                "$prefix alone" => [$secret, true],
+                "$prefix after a space" => ['key ' . $secret, true],
+                "$prefix after a newline" => ["key\n" . $secret, true],
+                "$prefix after a comma" => [RestrictedKeys::publicKey() . ',' . $secret, true],
+                "$prefix after a semicolon" => [RestrictedKeys::publicKey() . ';' . $secret, true],
+                "$prefix after a slash" => [RestrictedKeys::publicKey() . '/' . $secret, true],
+                "$prefix in double quotes" => ['"' . $secret . '"', true],
+                "$prefix in single quotes" => ["'" . $secret . "'", true],
+                "$prefix after key=" => ['key=' . $secret, true],
+                "$prefix after a non-breaking space" => ["key\xc2\xa0" . $secret, true],
+                "$prefix after an underscore" => ['my_' . $secret, true],
+                "$prefix after a letter" => ['a' . $secret, true],
+                "$prefix after a capital" => ['A' . $secret, true],
+                "$prefix after a digit" => ['1' . $secret, true],
+                "$prefix glued onto a public key" => [RestrictedKeys::publicKey() . $secret, true],
+            ];
+        }
+        // Without a mode after it, a key prefix inside a word is just part of the word.
+        foreach (['sk_', 'rk_'] as $prefix) {
+            $cases += [
+                "$prefix after a letter, no mode" => ['a' . $prefix . str_repeat('ab12', 8), false],
+                "$prefix after a capital, no mode" => ['A' . $prefix . str_repeat('ab12', 8), false],
+                "$prefix after a digit, no mode" => ['1' . $prefix . str_repeat('ab12', 8), false],
+                "$prefix after a letter, another word" => ['a' . $prefix . 'testing', false],
+                "$prefix after a space, no mode" => ['a ' . $prefix . str_repeat('ab12', 8), true],
+            ];
+        }
+
+        return $cases + [
+            'test public key' => [RestrictedKeys::publicKey(), false],
+            'live public key' => [RestrictedKeys::publicKey('live'), false],
+            'hex public key' => ['pk_' . 'live_' . str_repeat('0123456789abcdef', 3), false],
+            'two public keys' => [RestrictedKeys::publicKey() . ',' . RestrictedKeys::publicKey('live'), false],
+            'task_runner' => ['task_runner', false],
+            'risk_' => ['risk_' . 'score', false],
+            'desk_' => ['front desk_' . 'phone', false],
+            'empty' => ['', false],
+        ];
+    }
+
+    /**
+     * @dataProvider containedSecretProvider
+     */
+    public function testASecretIsFoundWhereverItsFullPrefixAppears(string $value, bool $expected): void
+    {
+        $this->assertSame($expected, KeyFormat::containsSecret($value));
+    }
+
+    public function testRestrictedPrefixIsRecognisedWhateverFollows(): void
+    {
+        $this->assertTrue(KeyFormat::hasRestrictedPrefix(RestrictedKeys::restricted()));
+        $this->assertTrue(KeyFormat::hasRestrictedPrefix('rk_' . 'x'));
+        $this->assertFalse(KeyFormat::hasRestrictedPrefix(RestrictedKeys::secret()));
+        $this->assertFalse(KeyFormat::hasRestrictedPrefix(' ' . RestrictedKeys::restricted()));
+        $this->assertFalse(KeyFormat::hasRestrictedPrefix(''));
+    }
+
     public function testPublicKeyIsRecognisedByItsPrefix(): void
     {
         $this->assertTrue(KeyFormat::isPublicKey(RestrictedKeys::publicKey()));

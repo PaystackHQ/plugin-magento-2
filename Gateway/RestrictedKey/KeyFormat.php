@@ -13,7 +13,8 @@ class KeyFormat
 
     private const PUBLIC_KEY_PATTERN = '/\Apk_(?:test|live)_[A-Za-z0-9]+\z/';
 
-    private const CONTAINED_SECRET_PATTERN = '/(?:\A|\s)(?:sk|rk|whsec)_/';
+    // A full prefix counts anywhere, as a secret may be glued onto a public key; "task_" must not count.
+    private const CONTAINED_SECRET_PATTERN = '/whsec_|(?:sk|rk)_(?:test|live)_|(?<![A-Za-z0-9])(?:sk|rk)_/';
 
     /**
      * @param string $value
@@ -24,6 +25,19 @@ class KeyFormat
         string $value
     ): bool {
         return preg_match(self::RESTRICTED_KEY_PATTERN, $value) === 1;
+    }
+
+    /**
+     * Whether the value is meant as a restricted key, well formed or not.
+     *
+     * @param string $value
+     * @return bool
+     */
+    public static function hasRestrictedPrefix(
+        #[\SensitiveParameter]
+        string $value
+    ): bool {
+        return strpos($value, 'rk_') === 0;
     }
 
     /**
@@ -62,7 +76,7 @@ class KeyFormat
     }
 
     /**
-     * Whether a secret key or signing secret starts the value or any word in it.
+     * Whether the value holds a secret key or signing secret.
      *
      * @param string $value
      * @return bool

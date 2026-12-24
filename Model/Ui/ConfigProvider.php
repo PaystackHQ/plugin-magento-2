@@ -104,9 +104,10 @@ class ConfigProvider implements ConfigProviderInterface
         if (KeyFormat::containsSecret($publicKey)) {
             $path = 'payment/' . \Pstk\Paystack\Model\Payment\Paystack::CODE . '/' . $field;
             $this->logger->warning(
-                "Paystack: the public key field holds a secret. Revoke that key in Paystack, then clear the "
-                    . "field with: bin/magento config:set $path '' (add --scope and --scope-code for a value "
-                    . "saved per website or store view)"
+                "Paystack: the public key field holds a secret, so treat it as exposed. If the store also uses it as "
+                    . "its key or signing secret, save a replacement first, then revoke it in Paystack and clear the "
+                    . "field with: bin/magento config:set $path '' (add --scope and --scope-code for a value saved "
+                    . "per website or store view)"
             );
         }
 

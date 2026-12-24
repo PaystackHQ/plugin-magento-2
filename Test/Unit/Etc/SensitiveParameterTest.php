@@ -3,6 +3,7 @@
 namespace Pstk\Paystack\Test\Unit\Etc;
 
 use PHPUnit\Framework\TestCase;
+use Pstk\Paystack\Block\System\Config\Form\Field\KeyNotice;
 use Pstk\Paystack\Gateway\HttpTransport;
 use Pstk\Paystack\Gateway\RestrictedKey\KeyFormat;
 use Pstk\Paystack\Gateway\RestrictedKey\PermissionChecker;
@@ -10,6 +11,7 @@ use Pstk\Paystack\Gateway\WebhookSignatureVerifier;
 use Pstk\Paystack\Model\Config\Backend\ApiKey;
 use Pstk\Paystack\Model\Config\Backend\Credential;
 use Pstk\Paystack\Model\Config\Backend\WebhookSecret;
+use Pstk\Paystack\Observer\RecheckSavedKey;
 
 /**
  * Keeps keys and secrets out of stack traces.
@@ -52,6 +54,7 @@ class SensitiveParameterTest extends TestCase
         ],
         KeyFormat::class => [
             'isRestrictedKey:value',
+            'hasRestrictedPrefix:value',
             'mode:value',
             'isPublicKey:value',
             'isPublicKeyShape:value',
@@ -62,6 +65,16 @@ class SensitiveParameterTest extends TestCase
         Credential::class => ['validateNew:value'],
         ApiKey::class => ['validateNew:value', 'refusalReason:value', 'checkPermissions:value'],
         WebhookSecret::class => ['validateNew:value'],
+        KeyNotice::class => [
+            'problems:values',
+            'unreadable:values',
+            'placeMessages:problemValues',
+            'placeMessages:defaultValues',
+            'accountMessages:values',
+            'accountMessages:defaultValues',
+            'labels:fieldValues',
+        ],
+        RecheckSavedKey::class => ['recheck:postedValues'],
     ];
 
     /**

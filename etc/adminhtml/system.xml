@@ -7,6 +7,9 @@
                 <comment>
                     <![CDATA[<a href="https://dashboard.paystack.com/#/signup" target="_blank">Click here to sign up for Paystack account</a>]]>
                 </comment>
+                <field id="key_notice" type="label" sortOrder="-1" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <frontend_model>Pstk\Paystack\Block\System\Config\Form\Field\KeyNotice</frontend_model>
+                </field>
                 <field id="default_webhook" translate="label comment" type="label" sortOrder="0" showInDefault="1" showInWebsite="1" showInStore="0">
                     <label>Webhook URL</label>
                     <frontend_model>Pstk\Paystack\Block\System\Config\Form\Field\Webhook</frontend_model>

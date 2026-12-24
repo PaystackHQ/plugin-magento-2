@@ -61,12 +61,17 @@ class PermissionChecker
     /** @var HttpTransport */
     private $transport;
 
+    /** @var array<string, array> Verdicts by the SHA-256 of the key */
+    private $verdicts = [];
+
     public function __construct(HttpTransport $transport)
     {
         $this->transport = $transport;
     }
 
     /**
+     * A key is probed once per request: saving a new one and the re-check after the save both ask about it.
+     *
      * Never throws: a proxy drops #[\SensitiveParameter], so a trace from here could expose the key.
      *
      * @param string $key
@@ -79,7 +84,9 @@ class PermissionChecker
         string $key
     ): array {
         try {
-            return $this->decide($this->probe($key));
+            $hash = hash('sha256', $key);
+
+            return $this->verdicts[$hash] ?? $this->verdicts[$hash] = $this->decide($this->probe($key));
         } catch (\Throwable $e) {
             // Never the message or trace, either of which can hold the key.
             $detail = sprintf('%s at %s:%d', get_class($e), basename($e->getFile()), $e->getLine());
