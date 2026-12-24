@@ -16,9 +16,13 @@ class PaystackApiClient
     /** @var string|null */
     private $secretKey;
 
-    public function __construct(PaymentHelper $paymentHelper)
+    /** @var WebhookSignatureVerifier */
+    private $signatureVerifier;
+
+    public function __construct(PaymentHelper $paymentHelper, ?WebhookSignatureVerifier $signatureVerifier = null)
     {
         $this->paymentHelper = $paymentHelper;
+        $this->signatureVerifier = $signatureVerifier ?: new WebhookSignatureVerifier();
     }
 
     /**
@@ -27,19 +31,27 @@ class PaystackApiClient
     private function getSecretKey(): string
     {
         if ($this->secretKey === null) {
-            $method = $this->paymentHelper->getMethodInstance(PaystackModel::CODE);
-            $this->secretKey = $method->getConfigData('live_secret_key');
-            if ($this->isTestMode()) {
-                $this->secretKey = $method->getConfigData('test_secret_key');
-            }
-            $this->secretKey = (string) $this->secretKey;
+            $this->secretKey = $this->getModeConfig('secret_key');
         }
         return $this->secretKey;
     }
 
     /**
+     * @param string $suffix Config field name without its test_/live_ prefix
+     * @return string
+     */
+    private function getModeConfig(string $suffix): string
+    {
+        $prefix = $this->isTestMode() ? 'test_' : 'live_';
+
+        return (string) $this->paymentHelper
+            ->getMethodInstance(PaystackModel::CODE)
+            ->getConfigData($prefix . $suffix);
+    }
+
+    /**
      * Whether the store is configured for Paystack test mode. The single
-     * source of truth for `payment/pstk_paystack/test_mode` — `getSecretKey()`
+     * source of truth for `payment/pstk_paystack/test_mode` — `getModeConfig()`
      * calls this internally rather than reading the config a second time, so
      * the two can never independently drift (the same drift class
      * `Gateway/Validator/TransactionValidator::expectedSubunits()` exists to
@@ -79,7 +91,35 @@ class PaystackApiClient
     }
 
     /**
-     * Validate a Paystack webhook signature (HMAC-SHA512).
+     * Verify a webhook request against the active mode's signing secret and API key.
+     *
+     * @param string $rawBody           Raw request body from php://input
+     * @param string $paystackSignature Value of the Paystack-Signature header, or ''
+     * @param string $legacySignature   Value of the X-Paystack-Signature header, or ''
+     * @return array{valid: bool, scheme: string|null, reason: string|null}
+     */
+    public function verifyWebhookSignature(
+        string $rawBody,
+        string $paystackSignature,
+        string $legacySignature
+    ): array {
+        $signingSecret = $this->getModeConfig('webhook_secret');
+
+        return $this->signatureVerifier->verify(
+            $rawBody,
+            $paystackSignature,
+            $legacySignature,
+            $signingSecret,
+            $this->getSecretKey(),
+            time()
+        );
+    }
+
+    /**
+     * Checks the X-Paystack-Signature header only, so it always returns false once a webhook signing
+     * secret is configured.
+     *
+     * @deprecated Use verifyWebhookSignature(), which also accepts the Paystack-Signature header.
      *
      * @param string $rawBody   Raw request body from php://input
      * @param string $signature Value of the X-Paystack-Signature header
@@ -87,13 +127,7 @@ class PaystackApiClient
      */
     public function validateWebhookSignature(string $rawBody, string $signature): bool
     {
-        if ($this->getSecretKey() === '') {
-            // An unconfigured/empty secret key makes hash_hmac(..., '') computable
-            // by anyone — never let that trivially satisfy the signature check.
-            return false;
-        }
-        $computed = hash_hmac('sha512', $rawBody, $this->getSecretKey());
-        return hash_equals($computed, $signature);
+        return $this->verifyWebhookSignature($rawBody, '', $signature)['valid'];
     }
 
     /**

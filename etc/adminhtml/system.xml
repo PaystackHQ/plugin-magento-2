@@ -29,18 +29,28 @@
                 <field id="test_public_key" translate="label" type="text" sortOrder="5" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Test Public Key</label>
                 </field>
-                <field id="live_secret_key" translate="label" type="obscure" sortOrder="6" showInDefault="1" showInWebsite="1" showInStore="0">
+                <field id="test_webhook_secret" translate="label comment" type="obscure" sortOrder="6" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>Test Webhook Signing Secret</label>
+                    <comment>Starts with whsec_. Copy the test secret from your Paystack Dashboard: Developers &gt; API configuration &gt; Webhook signing secret. Once saved, only webhooks signed with it are accepted. It must belong to the same Paystack account as the key above.</comment>
+                    <backend_model>Pstk\Paystack\Model\Config\Backend\WebhookSecret</backend_model>
+                </field>
+                <field id="live_secret_key" translate="label" type="obscure" sortOrder="7" showInDefault="1" showInWebsite="1" showInStore="0">
                     <label>Live Secret Key</label>
                     <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
                 </field>
-                <field id="live_public_key" translate="label" type="text" sortOrder="7" showInDefault="1" showInWebsite="1" showInStore="1">
+                <field id="live_public_key" translate="label" type="text" sortOrder="8" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Live Public Key</label>
                 </field>
-                <field id="test_mode" translate="label" type="select" sortOrder="8" showInDefault="1" showInWebsite="1" showInStore="0">
+                <field id="live_webhook_secret" translate="label comment" type="obscure" sortOrder="9" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>Live Webhook Signing Secret</label>
+                    <comment>Starts with whsec_. Copy the live secret from your Paystack Dashboard: Developers &gt; API configuration &gt; Webhook signing secret. Once saved, only webhooks signed with it are accepted. It must belong to the same Paystack account as the key above.</comment>
+                    <backend_model>Pstk\Paystack\Model\Config\Backend\WebhookSecret</backend_model>
+                </field>
+                <field id="test_mode" translate="label" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="0">
                     <label>Test Mode</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                 </field>
-                <field id="debug" translate="label" type="select" sortOrder="9" showInDefault="1" showInWebsite="1" showInStore="0">
+                <field id="debug" translate="label" type="select" sortOrder="11" showInDefault="1" showInWebsite="1" showInStore="0">
                     <label>Debug</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                 </field>

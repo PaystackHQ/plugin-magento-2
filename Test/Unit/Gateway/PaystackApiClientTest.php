@@ -5,7 +5,9 @@ namespace Pstk\Paystack\Test\Unit\Gateway;
 use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\MockObject\MockObject;
 use Pstk\Paystack\Gateway\PaystackApiClient;
+use Pstk\Paystack\Gateway\WebhookSignatureVerifier;
 use Pstk\Paystack\Model\Payment\Paystack;
+use Pstk\Paystack\Test\Unit\Fixture\WebhookSigning;
 use Magento\Payment\Helper\Data as PaymentHelper;
 use Magento\Payment\Model\MethodInterface;
 
@@ -170,5 +172,122 @@ class PaystackApiClientTest extends TestCase
         $tamperedBody = '{"event":"charge.success","data":{"amount":1}}';
 
         $this->assertFalse($this->client->validateWebhookSignature($tamperedBody, $signature));
+    }
+
+    /**
+     * @return array<string, array{0: bool}>
+     */
+    public static function modeProvider(): array
+    {
+        return ['test mode' => [true], 'live mode' => [false]];
+    }
+
+    /**
+     * @dataProvider modeProvider
+     */
+    public function testVerifyWebhookSignatureUsesTheActiveModesSigningSecret(bool $testMode): void
+    {
+        $secrets = ['test' => WebhookSigning::secret(), 'live' => WebhookSigning::otherSecret()];
+        $this->configure([
+            'test_mode' => $testMode,
+            'test_webhook_secret' => $secrets['test'],
+            'live_webhook_secret' => $secrets['live'],
+        ]);
+        $active = $testMode ? 'test' : 'live';
+        $inactive = $testMode ? 'live' : 'test';
+        $rawBody = '{"event":"charge.success"}';
+
+        $header = WebhookSigning::signedHeader($rawBody, $secrets[$active], time(), 'kid');
+        $result = $this->client->verifyWebhookSignature($rawBody, $header, '');
+        $this->assertSame(['valid' => true, 'scheme' => 'signing_secret', 'reason' => null], $result);
+
+        $header = WebhookSigning::signedHeader($rawBody, $secrets[$inactive], time(), 'kid');
+        $result = $this->client->verifyWebhookSignature($rawBody, $header, '');
+        $this->assertFalse($result['valid']);
+    }
+
+    /**
+     * @dataProvider modeProvider
+     */
+    public function testVerifyWebhookSignatureUsesTheActiveModesSecretKeyWithoutASigningSecret(bool $testMode): void
+    {
+        $keys = ['test' => WebhookSigning::secretKey(), 'live' => 'sk_' . 'live_' . str_repeat('cd34', 8)];
+        $this->configure([
+            'test_mode' => $testMode,
+            'test_secret_key' => $keys['test'],
+            'live_secret_key' => $keys['live'],
+        ]);
+        $rawBody = '{"event":"charge.success"}';
+        $signature = WebhookSigning::legacySignature($rawBody, $keys[$testMode ? 'test' : 'live']);
+
+        $result = $this->client->verifyWebhookSignature($rawBody, '', $signature);
+
+        $this->assertSame(['valid' => true, 'scheme' => 'secret_key', 'reason' => null], $result);
+    }
+
+    /**
+     * @dataProvider modeProvider
+     */
+    public function testVerifyWebhookSignatureIgnoresTheOtherModesSigningSecret(bool $testMode): void
+    {
+        $key = 'sk_' . ($testMode ? 'test_' : 'live_') . str_repeat('ab12', 8);
+        $this->configure([
+            'test_mode' => $testMode,
+            ($testMode ? 'test_secret_key' : 'live_secret_key') => $key,
+            ($testMode ? 'live_webhook_secret' : 'test_webhook_secret') => WebhookSigning::otherSecret(),
+        ]);
+        $rawBody = '{"event":"charge.success"}';
+
+        $result = $this->client->verifyWebhookSignature($rawBody, '', WebhookSigning::legacySignature($rawBody, $key));
+
+        $this->assertSame(['valid' => true, 'scheme' => 'secret_key', 'reason' => null], $result);
+    }
+
+    public function testDeprecatedWrapperRefusesTheOldHeaderWhenASigningSecretIsSet(): void
+    {
+        $key = WebhookSigning::secretKey();
+        $this->configure([
+            'test_mode' => true,
+            'test_secret_key' => $key,
+            'test_webhook_secret' => WebhookSigning::secret(),
+        ]);
+        $rawBody = '{"event":"charge.success"}';
+
+        $signature = WebhookSigning::legacySignature($rawBody, $key);
+
+        $this->assertFalse($this->client->validateWebhookSignature($rawBody, $signature));
+    }
+
+    public function testDeprecatedWrapperRefusesASignedHeaderValueWhenASigningSecretIsSet(): void
+    {
+        $secret = WebhookSigning::secret();
+        $this->configure(['test_mode' => true, 'test_webhook_secret' => $secret]);
+        $rawBody = '{"event":"charge.success"}';
+        $header = WebhookSigning::signedHeader($rawBody, $secret, time(), 'kid');
+
+        $this->assertTrue($this->client->verifyWebhookSignature($rawBody, $header, '')['valid']);
+        $this->assertFalse($this->client->validateWebhookSignature($rawBody, $header));
+    }
+
+    public function testInjectedVerifierIsUsed(): void
+    {
+        $this->configure(['test_mode' => true]);
+        $verdict = ['valid' => false, 'scheme' => null, 'reason' => 'from the injected verifier'];
+        $verifier = $this->createMock(WebhookSignatureVerifier::class);
+        $verifier->expects($this->once())
+            ->method('verify')
+            ->with('body', 'new header', 'old header', '', '')
+            ->willReturn($verdict);
+        $client = new PaystackApiClient($this->paymentHelper, $verifier);
+
+        $this->assertSame($verdict, $client->verifyWebhookSignature('body', 'new header', 'old header'));
+    }
+
+    private function configure(array $config): void
+    {
+        $this->paymentMethod->method('getConfigData')
+            ->willReturnCallback(function ($field) use ($config) {
+                return $config[$field] ?? null;
+            });
     }
 }

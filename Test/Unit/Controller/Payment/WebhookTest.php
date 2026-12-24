@@ -12,6 +12,7 @@ use Pstk\Paystack\Model\Payment\Paystack;
 use Pstk\Paystack\Model\PaymentSettlement;
 use Pstk\Paystack\Model\WebhookOrderResolver;
 use Pstk\Paystack\Model\Ui\ConfigProvider;
+use Pstk\Paystack\Test\Unit\Fixture\WebhookSigning;
 use Magento\Framework\Api\SearchCriteriaBuilder;
 use Magento\Framework\Api\SearchCriteriaInterface;
 use Magento\Framework\App\Action\Context;
@@ -33,6 +34,10 @@ use Psr\Log\LoggerInterface;
 
 class WebhookTest extends TestCase
 {
+    private const VERIFIED = ['valid' => true, 'scheme' => 'secret_key', 'reason' => null];
+
+    private const REFUSED = ['valid' => false, 'scheme' => null, 'reason' => 'refused for this test'];
+
     /** @var Webhook */
     private $controller;
 
@@ -161,6 +166,30 @@ class WebhookTest extends TestCase
     }
 
     /**
+     * @param string|false $paystackSignature false is what the request returns for an absent header
+     * @param string|false $legacySignature
+     */
+    private function stubSignatureHeaders($paystackSignature, $legacySignature): void
+    {
+        $this->request->method('getHeader')->willReturnCallback(
+            function (string $name) use ($paystackSignature, $legacySignature) {
+                $headers = [
+                    'Paystack-Signature' => $paystackSignature,
+                    'X-Paystack-Signature' => $legacySignature,
+                ];
+
+                return $headers[$name] ?? false;
+            }
+        );
+    }
+
+    private function givenVerifiedSignature(): void
+    {
+        $this->request->method('getHeader')->willReturn('valid_sig');
+        $this->paystackClient->method('verifyWebhookSignature')->willReturn(self::VERIFIED);
+    }
+
+    /**
      * A settled order: same payment method, currency and grand total the
      * matching-currency `settledVerifyData()` amount pays for in full.
      */
@@ -202,9 +231,9 @@ class WebhookTest extends TestCase
     public function testInvalidSignatureReturnsAuthFailed(): void
     {
         $this->request->method('getContent')->willReturn('{"event":"charge.success"}');
-        $this->request->method('getHeader')->with('X-Paystack-Signature')->willReturn('bad_sig');
+        $this->stubSignatureHeaders(false, 'bad_sig');
 
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(false);
+        $this->paystackClient->method('verifyWebhookSignature')->willReturn(self::REFUSED);
 
         $this->rawResult->expects($this->atLeastOnce())
             ->method('setContents')
@@ -223,7 +252,14 @@ class WebhookTest extends TestCase
     public function testMissingSignatureReturnsAuthFailed(): void
     {
         $this->request->method('getContent')->willReturn('{"event":"charge.success"}');
-        $this->request->method('getHeader')->with('X-Paystack-Signature')->willReturn('');
+        $this->stubSignatureHeaders(false, false);
+        $calls = [];
+        $this->paystackClient->method('verifyWebhookSignature')
+            ->willReturnCallback(function (...$args) use (&$calls) {
+                $calls[] = $args;
+
+                return self::REFUSED;
+            });
 
         $this->rawResult->expects($this->atLeastOnce())
             ->method('setContents')
@@ -235,6 +271,66 @@ class WebhookTest extends TestCase
             ->with(401);
 
         $this->controller->execute();
+
+        $this->assertSame([['{"event":"charge.success"}', '', '']], $calls);
+    }
+
+    /**
+     * @return array<string, array{0: string|false, 1: string|false, 2: string, 3: string, 4: string}>
+     */
+    public static function singleSignatureHeaderProvider(): array
+    {
+        return [
+            'old header alone' => [false, 'valid_sig', '', 'valid_sig', 'ORDER_LEGACY'],
+            'signing secret header alone' => ['t=1,v1=kid:abc', false, 't=1,v1=kid:abc', '', 'ORDER_100'],
+        ];
+    }
+
+    /**
+     * @param string|false $paystackSignature
+     * @param string|false $legacySignature
+     * @dataProvider singleSignatureHeaderProvider
+     */
+    public function testSingleSignatureHeaderIsPassedToTheClientAndSettles(
+        $paystackSignature,
+        $legacySignature,
+        string $expectedPaystackSignature,
+        string $expectedLegacySignature,
+        string $reference
+    ): void {
+        $rawBody = json_encode([
+            'event' => 'charge.success',
+            'data' => ['status' => 'success', 'reference' => $reference],
+        ]);
+
+        $this->request->method('getContent')->willReturn($rawBody);
+        $this->stubSignatureHeaders($paystackSignature, $legacySignature);
+
+        // Captured, not matched with with(): execute() swallows a mismatch thrown inside it.
+        $calls = [];
+        $this->paystackClient->expects($this->once())
+            ->method('verifyWebhookSignature')
+            ->willReturnCallback(function (...$args) use (&$calls) {
+                $calls[] = $args;
+
+                return self::VERIFIED;
+            });
+        $this->paystackClient->method('verifyTransaction')->willReturn((object) [
+            'data' => (object) $this->settledVerifyData($reference),
+        ]);
+        $this->configProvider->method('getPublicKey')->willReturn('pk_test_123');
+
+        $order = $this->createSettledOrder($reference);
+        $this->orderInterface->method('loadByIncrementId')->with($reference)->willReturn($order);
+
+        $this->orderRepository->expects($this->once())->method('save')->with($order);
+        $this->eventManager->expects($this->once())->method('dispatch');
+        $this->rawResult->expects($this->once())->method('setContents')->with('success');
+        $this->rawResult->expects($this->once())->method('setHttpResponseCode')->with(200);
+
+        $this->controller->execute();
+
+        $this->assertSame([[$rawBody, $expectedPaystackSignature, $expectedLegacySignature]], $calls);
     }
 
     /**
@@ -262,8 +358,8 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->with('X-Paystack-Signature')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->stubSignatureHeaders(false, 'valid_sig');
+        $this->paystackClient->method('verifyWebhookSignature')->willReturn(self::VERIFIED);
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_099'),
@@ -314,9 +410,9 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->with('X-Paystack-Signature')->willReturn('valid_sig');
+        $this->stubSignatureHeaders(false, 'valid_sig');
 
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->paystackClient->method('verifyWebhookSignature')->willReturn(self::VERIFIED);
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_001'),
@@ -367,8 +463,7 @@ class WebhookTest extends TestCase
             'event' => 'charge.success',
             'data' => ['status' => 'success', 'reference' => 'PSK_ref123'],
         ]));
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
         $this->paystackClient->method('verifyTransaction')->willReturn((object) [
             'data' => (object) $this->settledVerifyData('PSK_ref123', ['metadata' => (object) ['quoteId' => '55']]),
         ]);
@@ -402,8 +497,7 @@ class WebhookTest extends TestCase
             'event' => 'charge.success',
             'data' => ['status' => 'success', 'reference' => 'PSK_ref456'],
         ]));
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
         $this->paystackClient->method('verifyTransaction')->willReturn((object) [
             'data' => (object) $this->settledVerifyData('PSK_ref456', [
                 'amount' => 499998,
@@ -446,8 +540,7 @@ class WebhookTest extends TestCase
                 'metadata' => ['quoteId' => '55', 'orderId' => '9'],
             ],
         ]));
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
         $this->paystackClient->method('verifyTransaction')->willReturn((object) [
             'data' => (object) $this->settledVerifyData('PSK_ref789', ['paid_at' => date('c')]),
         ]);
@@ -484,8 +577,7 @@ class WebhookTest extends TestCase
             'event' => 'charge.success',
             'data' => ['status' => 'success', 'reference' => 'ORDER_RN'],
         ]));
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
         $this->paystackClient->method('verifyTransaction')->willReturn((object) [
             'data' => (object) $this->settledVerifyData('ORDER_RN', ['paid_at' => $paidAt]),
         ]);
@@ -520,8 +612,7 @@ class WebhookTest extends TestCase
             'event' => 'charge.success',
             'data' => ['status' => 'success', 'reference' => 'PSK_hold'],
         ]));
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
         $this->paystackClient->method('verifyTransaction')->willReturn((object) [
             'data' => (object) $this->settledVerifyData('PSK_hold', ['metadata' => (object) ['quoteId' => '88']]),
         ]);
@@ -569,8 +660,7 @@ class WebhookTest extends TestCase
     public function testInvalidJsonPayloadReturnsInvalidPayload(): void
     {
         $this->request->method('getContent')->willReturn('not-json');
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $this->rawResult->expects($this->atLeastOnce())
             ->method('setContents')
@@ -599,8 +689,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $this->eventManager->expects($this->never())->method('dispatch');
         $this->paystackClient->expects($this->never())->method('verifyTransaction');
@@ -630,8 +719,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $this->paystackClient->expects($this->never())->method('verifyTransaction');
         $this->eventManager->expects($this->never())->method('dispatch');
@@ -668,8 +756,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_PENDING', ['status' => 'pending']),
@@ -715,8 +802,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_060', ['amount' => null]),
@@ -760,8 +846,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_050'),
@@ -811,8 +896,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $this->paystackClient->expects($this->never())->method('verifyTransaction');
         $this->eventManager->expects($this->never())->method('dispatch');
@@ -856,8 +940,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) [
@@ -896,8 +979,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_080', ['paid_at' => date('c')]),
@@ -940,8 +1022,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_090', ['paid_at' => date('c', time() - 7200)]),
@@ -982,8 +1063,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         // No paid_at at all; created_at is recent, so the fallback must still
         // yield a transient (503), not a permanent (200), classification.
@@ -1026,8 +1106,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_092', ['created_at' => date('c', time() - 7200)]),
@@ -1068,8 +1147,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_093', ['paid_at' => 'not-a-real-timestamp']),
@@ -1105,8 +1183,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
         $this->paystackClient->method('verifyTransaction')
             ->willThrowException(new ApiException('API down'));
 
@@ -1149,8 +1226,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
         $this->paystackClient->method('verifyTransaction')
             ->willThrowException(new ApiException('Transaction reference not found'));
 
@@ -1197,8 +1273,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
         $this->paystackClient->method('verifyTransaction')
             ->willThrowException(new \TypeError('Argument #1 must be of type string, null given'));
 
@@ -1233,8 +1308,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_010', ['amount' => 499998]),
@@ -1280,8 +1354,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_020', ['currency' => 'USD']),
@@ -1324,8 +1397,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_030', ['amount' => 500001]),
@@ -1365,8 +1437,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_404'),
@@ -1413,8 +1484,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $this->paystackClient->expects($this->never())->method('verifyTransaction');
         $this->eventManager->expects($this->never())->method('dispatch');
@@ -1456,8 +1526,7 @@ class WebhookTest extends TestCase
         $rawBody = json_encode($eventPayload);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $this->paystackClient->expects($this->never())->method('verifyTransaction');
         $this->eventManager->expects($this->never())->method('dispatch');
@@ -1510,8 +1579,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_040', ['amount' => 499998, 'domain' => $domain]),
@@ -1579,8 +1647,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_046', $verifyOverrides),
@@ -1654,8 +1721,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_047', ['paid_at' => $paidAt]),
@@ -1713,8 +1779,7 @@ class WebhookTest extends TestCase
             'event' => 'charge.success',
             'data' => ['status' => 'success', 'reference' => 'ORDER_048'],
         ]));
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
         $this->paystackClient->method('verifyTransaction')->willReturn((object) [
             'data' => (object) $this->settledVerifyData('ORDER_048'),
         ]);
@@ -1758,8 +1823,7 @@ class WebhookTest extends TestCase
             'event' => 'charge.success',
             'data' => ['status' => 'success', 'reference' => 'ORDER_049'],
         ]));
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
         $this->paystackClient->method('isTestMode')->willReturn('test' === $domain);
         $this->paystackClient->method('verifyTransaction')->willReturn((object) [
             'data' => (object) $this->settledVerifyData('ORDER_049', ['domain' => $domain]),
@@ -1806,8 +1870,7 @@ class WebhookTest extends TestCase
         ]);
 
         $this->request->method('getContent')->willReturn($rawBody);
-        $this->request->method('getHeader')->willReturn('valid_sig');
-        $this->paystackClient->method('validateWebhookSignature')->willReturn(true);
+        $this->givenVerifiedSignature();
 
         $verifyResponse = (object) [
             'data' => (object) $this->settledVerifyData('ORDER_045', ['amount' => 499998]),
@@ -1843,5 +1906,168 @@ class WebhookTest extends TestCase
             ->with('rejected');
 
         $this->controller->execute();
+    }
+
+    public function testRefusedSignatureNeverReachesPaystackAndLogsOnlyTheReason(): void
+    {
+        $this->request->method('getContent')->willReturn('{"event":"charge.success"}');
+        $this->stubSignatureHeaders('header-value-one', 'header-value-two');
+        $this->paystackClient->method('verifyWebhookSignature')->willReturn(self::REFUSED);
+        $this->paystackClient->expects($this->never())->method('verifyTransaction');
+
+        $warnings = [];
+        $this->logger->method('warning')->willReturnCallback(
+            function ($message, array $context = []) use (&$warnings): void {
+                $warnings[] = [(string) $message, $context];
+            }
+        );
+
+        $this->rawResult->expects($this->once())->method('setHttpResponseCode')->with(401);
+        $this->rawResult->expects($this->once())->method('setContents')->with('auth failed');
+
+        $this->controller->execute();
+
+        $this->assertSame(
+            [['Paystack Webhook: signature validation failed', ['reason' => 'refused for this test']]],
+            $warnings
+        );
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>|null}>
+     */
+    public static function notExplicitlyValidProvider(): array
+    {
+        return [
+            'unstubbed client' => [null],
+            'truthy but not true' => [['valid' => 1, 'scheme' => null, 'reason' => null]],
+        ];
+    }
+
+    /**
+     * @dataProvider notExplicitlyValidProvider
+     */
+    public function testAnythingButAnExplicitValidResultIsRefused(?array $verification): void
+    {
+        $this->request->method('getContent')->willReturn('{"event":"charge.success"}');
+        $this->stubSignatureHeaders('sig', 'sig');
+        if ($verification !== null) {
+            $this->paystackClient->method('verifyWebhookSignature')->willReturn($verification);
+        }
+        $this->paystackClient->expects($this->never())->method('verifyTransaction');
+
+        $this->rawResult->expects($this->once())->method('setHttpResponseCode')->with(401);
+        $this->rawResult->expects($this->once())->method('setContents')->with('auth failed');
+
+        $this->controller->execute();
+    }
+
+    /**
+     * A client with the real signature check; only the Paystack API call is stubbed.
+     *
+     * @return MockObject&PaystackApiClient
+     */
+    private function createRealClient(array $config): MockObject
+    {
+        $method = $this->createMock(\Magento\Payment\Model\MethodInterface::class);
+        $method->method('getConfigData')->willReturnCallback(
+            function (string $field) use ($config) {
+                return $config[$field] ?? null;
+            }
+        );
+        $paymentHelper = $this->createMock(PaymentHelper::class);
+        $paymentHelper->method('getMethodInstance')->willReturn($method);
+
+        return $this->getMockBuilder(PaystackApiClient::class)
+            ->setConstructorArgs([$paymentHelper])
+            ->onlyMethods(['verifyTransaction'])
+            ->getMock();
+    }
+
+    /**
+     * Columns: API key prefix, signing secret saved, header sent, how it is signed, accepted.
+     *
+     * @return array<string, array{0: string, 1: bool, 2: string, 3: string, 4: bool}>
+     */
+    public static function realVerificationProvider(): array
+    {
+        return [
+            'secret saved, new header alone' => ['sk_', true, 'Paystack-Signature', 'valid', true],
+            'restricted key, new header alone' => ['rk_', true, 'Paystack-Signature', 'valid', true],
+            'secret saved, only the old header' => ['sk_', true, 'X-Paystack-Signature', 'valid', false],
+            'tampered body' => ['rk_', true, 'Paystack-Signature', 'tampered', false],
+            'wrong secret' => ['rk_', true, 'Paystack-Signature', 'wrong', false],
+            'malformed header' => ['rk_', true, 'Paystack-Signature', 'malformed', false],
+            'no header' => ['rk_', true, '', 'valid', false],
+            'secret key without a signing secret' => ['sk_', false, 'X-Paystack-Signature', 'valid', true],
+            'restricted key without a signing secret' => ['rk_', false, 'X-Paystack-Signature', 'valid', false],
+            'no key and no signing secret' => ['', false, 'X-Paystack-Signature', 'valid', false],
+        ];
+    }
+
+    /**
+     * Runs the real client and verifier behind the controller; only the Paystack API call is stubbed.
+     *
+     * @dataProvider realVerificationProvider
+     */
+    public function testSignatureDecisionWithTheRealClient(
+        string $keyPrefix,
+        bool $hasSigningSecret,
+        string $headerName,
+        string $signing,
+        bool $accepted
+    ): void {
+        $key = $keyPrefix === '' ? '' : $keyPrefix . 'test_' . str_repeat('cd34', 8);
+        $secret = WebhookSigning::secret();
+        $client = $this->createRealClient([
+            'test_mode' => true,
+            'test_secret_key' => $key,
+            'test_webhook_secret' => $hasSigningSecret ? $secret : null,
+        ]);
+        $client->expects($accepted ? $this->once() : $this->never())
+            ->method('verifyTransaction')
+            ->willReturn((object) ['data' => (object) $this->settledVerifyData('ORDER_REAL')]);
+
+        $signedBody = json_encode([
+            'event' => 'charge.success',
+            'data' => ['status' => 'success', 'reference' => 'ORDER_REAL'],
+        ]);
+        $signedWith = $signing === 'wrong' ? WebhookSigning::otherSecret() : $secret;
+        $paystackSignature = $signing === 'malformed'
+            ? 'not-a-signature'
+            : WebhookSigning::signedHeader($signedBody, $signedWith, time(), 'kid');
+        $legacySignature = WebhookSigning::legacySignature($signedBody, $key);
+
+        $this->request->method('getContent')
+            ->willReturn($signing === 'tampered' ? $signedBody . ' ' : $signedBody);
+        $this->stubSignatureHeaders(
+            $headerName === 'Paystack-Signature' ? $paystackSignature : false,
+            $headerName === 'X-Paystack-Signature' ? $legacySignature : false
+        );
+        $this->orderInterface->method('loadByIncrementId')
+            ->willReturn($this->createSettledOrder('ORDER_REAL'));
+        $this->configProvider->method('getPublicKey')->willReturn('pk_test');
+
+        $logged = [];
+        foreach (['emergency', 'alert', 'critical', 'error', 'warning', 'notice', 'info', 'debug', 'log'] as $level) {
+            $this->logger->method($level)->willReturnCallback(
+                function (...$args) use (&$logged): void {
+                    $logged[] = json_encode($args);
+                }
+            );
+        }
+
+        $this->eventManager->expects($accepted ? $this->once() : $this->never())->method('dispatch');
+        $this->rawResult->expects($this->once())->method('setHttpResponseCode')->with($accepted ? 200 : 401);
+        $this->rawResult->expects($this->once())->method('setContents')->with($accepted ? 'success' : 'auth failed');
+
+        $args = $this->controllerArgs;
+        $args[array_search($this->paystackClient, $args, true)] = $client;
+        (new Webhook(...$args))->execute();
+
+        $this->assertNotEmpty($logged);
+        foreach (array_filter([$key, $secret]) as $sensitive) {
+            $this->assertStringNotContainsString($sensitive, implode("\n", $logged));
+        }
     }
 }

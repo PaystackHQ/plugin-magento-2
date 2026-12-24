@@ -76,9 +76,16 @@ class Webhook extends AbstractPaystackStandard
             $this->logger->info("Paystack Webhook: received request");
 
             // Validate webhook signature
-            $signature = $this->request->getHeader('X-Paystack-Signature') ?: '';
-            if (!$signature || !$this->paystackClient->validateWebhookSignature($rawBody, $signature)) {
-                $this->logger->warning("Paystack Webhook: signature validation failed");
+            $verification = $this->paystackClient->verifyWebhookSignature(
+                $rawBody,
+                (string) $this->request->getHeader('Paystack-Signature'),
+                (string) $this->request->getHeader('X-Paystack-Signature')
+            );
+            if (($verification['valid'] ?? false) !== true) {
+                $this->logger->warning(
+                    "Paystack Webhook: signature validation failed",
+                    ['reason' => $verification['reason'] ?? null]
+                );
                 return $this->respond($result, 401, "auth failed");
             }
 

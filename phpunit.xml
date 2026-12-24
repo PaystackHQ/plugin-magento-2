@@ -22,6 +22,14 @@
          xsi:noNamespaceSchemaLocation="https://schema.phpunit.net/10.5/phpunit.xsd"
          bootstrap="Test/Unit/vendor/autoload.php"
          colors="true"
+         failOnWarning="true"
+         failOnDeprecation="true"
+         failOnNotice="true"
+         failOnRisky="true"
+         failOnEmptyTestSuite="true"
+         displayDetailsOnTestsThatTriggerDeprecations="true"
+         displayDetailsOnTestsThatTriggerWarnings="true"
+         displayDetailsOnTestsThatTriggerNotices="true"
          cacheDirectory="Test/Unit/.phpunit.cache">
     <testsuites>
         <testsuite name="Paystack Unit Tests">
@@ -29,7 +37,7 @@
             <exclude>Test/Unit/vendor</exclude>
         </testsuite>
     </testsuites>
-    <source>
+    <source restrictDeprecations="true">
         <include>
             <directory>.</directory>
         </include>
